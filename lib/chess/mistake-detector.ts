@@ -13,24 +13,15 @@ export const MISTAKE_THRESHOLDS = {
 } as const;
 
 /**
- * Classify a move based on evaluation swing
- * evalSwing is always from the perspective of the player who just moved
- * (positive = good for them, negative = bad for them)
+ * Classify a move. evalSwing is from the mover's perspective (negative = worse for them).
  */
-export function classifyMove(evalSwing: number): MistakeType {
-  const swing = Math.abs(evalSwing);
-
-  if (evalSwing > 0) {
-    // Move GAINED evaluation — could be good or brilliant
-    if (swing > MISTAKE_THRESHOLDS.BLUNDER) return 'brilliant';
-    return 'good';
-  }
-
-  // Move LOST evaluation
-  if (swing >= MISTAKE_THRESHOLDS.BLUNDER) return 'blunder';
-  if (swing >= MISTAKE_THRESHOLDS.MISTAKE) return 'mistake';
-  if (swing >= MISTAKE_THRESHOLDS.INACCURACY) return 'inaccuracy';
-  return 'best';
+export function classifyMove(evalSwing: number, isEngineChoice = false): MistakeType {
+  if (isEngineChoice) return 'best';
+  const loss = -evalSwing;
+  if (loss >= MISTAKE_THRESHOLDS.BLUNDER) return 'blunder';
+  if (loss >= MISTAKE_THRESHOLDS.MISTAKE) return 'mistake';
+  if (loss >= MISTAKE_THRESHOLDS.INACCURACY) return 'inaccuracy';
+  return 'good';
 }
 
 /**
@@ -45,82 +36,44 @@ export function filterSignificantMistakes(moves: ChessMove[]): ChessMove[] {
   );
 }
 
-/**
- * Calculate accuracy score from 0-100 for all moves
- * Formula inspired by Chess.com's accuracy calculation
- */
+/** Winning chance (0-100) for White at a centipawn score (Lichess model). */
+function winPercent(centipawns: number): number {
+  const cp = Math.max(-1000, Math.min(1000, centipawns));
+  return 100 / (1 + Math.exp(-0.00368208 * cp));
+}
+
+/** Accuracy 0-100, based on how much winning chance each move gave away. */
 export function calculateAccuracy(moves: ChessMove[]): number {
   if (moves.length === 0) return 0;
-
-  const accuracyScores = moves.map((move) => {
-    const swing = Math.abs(move.evalSwing);
-    if (swing >= MISTAKE_THRESHOLDS.BLUNDER) return 0;
-    if (swing >= MISTAKE_THRESHOLDS.MISTAKE) return 25;
-    if (swing >= MISTAKE_THRESHOLDS.INACCURACY) return 60;
-    return 100;
-  });
-
-  return Math.round(
-    accuracyScores.reduce((sum: number, s) => sum + s, 0) / accuracyScores.length
-  );
+  const total = moves.reduce((sum, move) => {
+    const sign = move.color === 'w' ? 1 : -1;
+    const drop = Math.max(
+      0,
+      sign * (winPercent(move.evalBefore) - winPercent(move.evalAfter))
+    );
+    const accuracy = 103.1668 * Math.exp(-0.04354 * drop) - 3.1669;
+    return sum + Math.max(0, Math.min(100, accuracy));
+  }, 0);
+  return Math.round(total / moves.length);
 }
 
-/**
- * Convert raw Stockfish evaluations to ChessMove objects with mistake classification
- */
-export function buildMovesWithClassification(
-  positions: Array<{
-    fen: string;
-    san: string;
-    color: 'w' | 'b';
-    moveNumber: number;
-  }>,
-  evaluations: Array<{
-    score: number; // centipawns from white's perspective
-    bestMove: string;
-    bestMoveSan?: string;
-  }>
-): ChessMove[] {
-  return positions.map((pos, i) => {
-    const evalBefore = i === 0 ? 0 : evaluations[i - 1]?.score ?? 0;
-    const evalAfter = evaluations[i]?.score ?? evalBefore;
-
-    // Calculate swing from the perspective of the player who just moved
-    // White wants higher evaluation, black wants lower
-    const rawSwing = pos.color === 'w'
-      ? evalAfter - evalBefore
-      : evalBefore - evalAfter;
-
-    return {
-      moveNumber: pos.moveNumber,
-      san: pos.san,
-      fen: pos.fen,
-      color: pos.color,
-      evalBefore,
-      evalAfter,
-      evalSwing: rawSwing,
-      mistakeType: classifyMove(rawSwing),
-      bestMove: evaluations[i]?.bestMove,
-      bestMoveSan: evaluations[i]?.bestMoveSan,
-    };
-  });
-}
-
-/**
- * Convert ChessMove array into GameMistake objects
- * (only for moves classified as blunders/mistakes/inaccuracies)
- */
+/** Moves worth explaining, with the position they were played from. */
 export function extractMistakes(moves: ChessMove[]): Omit<GameMistake, 'aiExplanation'>[] {
-  return filterSignificantMistakes(moves).map((move) => ({
-    moveNumber: move.moveNumber,
-    moveSan: move.san,
-    mistakeType: move.mistakeType,
-    evalBefore: move.evalBefore,
-    evalAfter: move.evalAfter,
-    evalSwing: move.evalSwing,
-    bestMoveSan: move.bestMoveSan,
-    positionFen: move.fen,
-  }));
+  return moves.flatMap((move, ply) =>
+    ['blunder', 'mistake', 'inaccuracy'].includes(move.mistakeType)
+      ? [{
+          ply,
+          moveNumber: move.moveNumber,
+          moveSan: move.san,
+          mistakeType: move.mistakeType,
+          evalBefore: move.evalBefore,
+          evalAfter: move.evalAfter,
+          evalSwing: move.evalSwing,
+          bestMoveSan: move.bestMoveSan,
+          positionFen: move.fenBefore,
+        }]
+      : []
+  );
 }
 
 /**
@@ -145,6 +98,10 @@ export function getMistakeLabel(type: MistakeType): string {
 export function formatEval(centipawns: number, isMate?: number): string {
   if (isMate !== undefined) {
     return isMate > 0 ? `M${isMate}` : `-M${Math.abs(isMate)}`;
+  }
+  if (Math.abs(centipawns) >= 9000) {
+    const moves = 10000 - Math.abs(centipawns);
+    return `${centipawns > 0 ? '' : '-'}${moves ? `M${moves}` : '#'}`;
   }
   const pawns = centipawns / 100;
   return pawns >= 0 ? `+${pawns.toFixed(1)}` : `${pawns.toFixed(1)}`;

@@ -119,7 +119,7 @@ function HeroSection() {
           <div className="w-1 h-1 rounded-full bg-[#334155]" />
           <div className="flex items-center gap-1.5">
             <CheckCircle className="w-4 h-4 text-[#22c55e]" />
-            GPT-4 explanations
+            AI explanations
           </div>
         </motion.div>
 
@@ -213,7 +213,7 @@ const features = [
     color: '#7c3aed',
     title: 'AI-Powered Explanations',
     description:
-      'GPT-4 translates Stockfish analysis into clear, personalized coaching — no jargon, just insight tailored to your skill level.',
+      'AI translates Stockfish analysis into clear, personalized coaching — no jargon, just insight tailored to your skill level.',
   },
   {
     icon: Target,
@@ -326,14 +326,14 @@ const steps = [
     number: '02',
     title: 'Stockfish Analyzes',
     description:
-      'Our engine evaluates every position at depth 18+, identifying blunders, mistakes, and missed tactical opportunities.',
+      'Our engine evaluates every position at depth 14, identifying blunders, mistakes, and missed tactical opportunities.',
     icon: Zap,
   },
   {
     number: '03',
     title: 'AI Explains',
     description:
-      'GPT-4 converts the raw analysis into coaching insights tailored to your skill level — clear, actionable, and human.',
+      'AI converts the raw analysis into coaching insights tailored to your skill level — clear, actionable, and human.',
     icon: Brain,
   },
   {
@@ -485,7 +485,7 @@ function Footer() {
             </span>
           </div>
           <p className="text-sm text-[#475569]">
-            © 2026 Checkmate AI. Built with Next.js, Stockfish, and OpenAI.
+            © 2026 Checkmate AI. Built with Next.js, Stockfish, and Groq/OpenAI.
           </p>
           <div className="flex items-center gap-6 text-sm text-[#475569]">
             <Link href="/analysis" className="hover:text-[#94a3b8] transition-colors">Analysis</Link>

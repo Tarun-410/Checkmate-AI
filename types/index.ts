@@ -9,6 +9,8 @@ export interface ChessMove {
   san: string; // Standard Algebraic Notation (e.g. "e4")
   fen: string; // FEN string after this move
   color: 'w' | 'b';
+  uci: string; // The move played, in UCI notation
+  fenBefore: string; // FEN string before this move
   evalBefore: number; // Centipawn evaluation before move
   evalAfter: number; // Centipawn evaluation after move
   evalSwing: number; // Change in evaluation (negative = bad for mover)
@@ -21,6 +23,7 @@ export interface ChessMove {
 export interface GameMistake {
   id?: string;
   gameId?: string;
+  ply: number; // index into the game's moves
   moveNumber: number;
   moveSan: string;
   mistakeType: MistakeType;

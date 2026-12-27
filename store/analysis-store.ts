@@ -13,7 +13,8 @@ interface AnalysisState {
   isAnalyzing: boolean;
   analysisResult: AnalysisResult | null;
   analysisError: string | null;
-  setAnalyzing: (v: boolean) => void;
+  analysisProgress: { done: number; total: number } | null;
+  startAnalysis: () => void;
   setAnalysisResult: (result: AnalysisResult) => void;
   setAnalysisError: (err: string | null) => void;
 
@@ -31,10 +32,6 @@ interface AnalysisState {
   setCoachMessages: (msgs: CoachingMessage[]) => void;
   clearCoachMessages: () => void;
 
-  // Stockfish readiness
-  stockfishReady: boolean;
-  setStockfishReady: (v: boolean) => void;
-
   // Game Mode: 'review' (Upload PGN) or 'play' (Play vs Coach)
   gameMode: 'review' | 'play';
   setGameMode: (mode: 'review' | 'play') => void;
@@ -43,25 +40,31 @@ interface AnalysisState {
   liveGameStarted: boolean;
   setLiveGameStarted: (v: boolean) => void;
   liveCurrentFen: string;
-  liveSuggestedMove: string | null;
-  liveSuggestedMoveSan: string | null;
   liveCoachFeedback: string | null;
   liveMoves: ChessMove[];
-  liveClassification: string | null;
   liveIsAnalyzingMove: boolean;
+  livePendingMove: { from: string; to: string } | null;
+  liveGameId: number; // changes on restart so late engine replies are ignored
 
   setLiveCurrentFen: (fen: string) => void;
-  setLiveSuggestedMove: (move: string | null) => void;
-  setLiveSuggestedMoveSan: (moveSan: string | null) => void;
   setLiveCoachFeedback: (feedback: string | null) => void;
-  setLiveMoves: (moves: ChessMove[]) => void;
-  setLiveClassification: (classification: string | null) => void;
-  setLiveIsAnalyzingMove: (v: boolean) => void;
   resetLiveGame: () => void;
 
   // Reset everything
   reset: () => void;
 }
+
+const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+const freshLiveGame = {
+  currentMoveIndex: -1,
+  liveGameStarted: false,
+  liveCurrentFen: START_FEN,
+  liveCoachFeedback: null,
+  liveMoves: [],
+  liveIsAnalyzingMove: false,
+  livePendingMove: null,
+};
 
 export const useAnalysisStore = create<AnalysisState>((set) => ({
   pgn: '',
@@ -70,11 +73,21 @@ export const useAnalysisStore = create<AnalysisState>((set) => ({
   isAnalyzing: false,
   analysisResult: null,
   analysisError: null,
-  setAnalyzing: (isAnalyzing) => set({ isAnalyzing }),
-  setAnalysisResult: (analysisResult) => set({ analysisResult, analysisError: null }),
+  analysisProgress: null,
+  startAnalysis: () =>
+    set({
+      isAnalyzing: true,
+      analysisError: null,
+      analysisProgress: null,
+      analysisResult: null,
+      selectedMistake: null,
+      currentMoveIndex: -1,
+      gameMode: 'review',
+    }),
+  setAnalysisResult: (analysisResult) =>
+    set({ analysisResult, analysisError: null, isAnalyzing: false }),
   setAnalysisError: (analysisError) => set({ analysisError, isAnalyzing: false }),
 
-  currentMoveIndex: -1, // -1 = starting position
   setCurrentMoveIndex: (currentMoveIndex) => set({ currentMoveIndex }),
 
   selectedMistake: null,
@@ -86,61 +99,29 @@ export const useAnalysisStore = create<AnalysisState>((set) => ({
   setCoachMessages: (coachMessages) => set({ coachMessages }),
   clearCoachMessages: () => set({ coachMessages: [] }),
 
-  stockfishReady: false,
-  setStockfishReady: (stockfishReady) => set({ stockfishReady }),
-
   // Game Mode
   gameMode: 'review',
   setGameMode: (gameMode) => set({ gameMode }),
 
-  // Live play initial state
-  liveGameStarted: false,
+  // Live play
+  ...freshLiveGame,
+  liveGameId: 0,
   setLiveGameStarted: (liveGameStarted) => set({ liveGameStarted }),
-  liveCurrentFen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
-  liveSuggestedMove: null,
-  liveSuggestedMoveSan: null,
-  liveCoachFeedback: null,
-  liveMoves: [],
-  liveClassification: null,
-  liveIsAnalyzingMove: false,
-
   setLiveCurrentFen: (liveCurrentFen) => set({ liveCurrentFen }),
-  setLiveSuggestedMove: (liveSuggestedMove) => set({ liveSuggestedMove }),
-  setLiveSuggestedMoveSan: (liveSuggestedMoveSan) => set({ liveSuggestedMoveSan }),
   setLiveCoachFeedback: (liveCoachFeedback) => set({ liveCoachFeedback }),
-  setLiveMoves: (liveMoves) => set({ liveMoves }),
-  setLiveClassification: (liveClassification) => set({ liveClassification }),
-  setLiveIsAnalyzingMove: (liveIsAnalyzingMove) => set({ liveIsAnalyzingMove }),
-  resetLiveGame: () =>
-    set({
-      liveGameStarted: false,
-      liveCurrentFen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
-      liveSuggestedMove: null,
-      liveSuggestedMoveSan: null,
-      liveCoachFeedback: null,
-      liveMoves: [],
-      liveClassification: null,
-      liveIsAnalyzingMove: false,
-    }),
+  resetLiveGame: () => set((s) => ({ ...freshLiveGame, liveGameId: s.liveGameId + 1 })),
 
   reset: () =>
-    set({
+    set((s) => ({
+      ...freshLiveGame,
+      liveGameId: s.liveGameId + 1,
       pgn: '',
       isAnalyzing: false,
       analysisResult: null,
       analysisError: null,
-      currentMoveIndex: -1,
+      analysisProgress: null,
       selectedMistake: null,
       coachMessages: [],
-      stockfishReady: false,
       gameMode: 'review',
-      liveGameStarted: false,
-      liveCurrentFen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
-      liveSuggestedMove: null,
-      liveSuggestedMoveSan: null,
-      liveCoachFeedback: null,
-      liveMoves: [],
-      liveClassification: null,
-      liveIsAnalyzingMove: false,
-    }),
+    })),
 }));

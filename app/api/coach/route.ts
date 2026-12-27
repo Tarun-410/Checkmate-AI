@@ -9,7 +9,7 @@ import type { CoachRequest } from '@/types';
 export async function POST(req: NextRequest) {
   try {
     const body: CoachRequest = await req.json();
-    const { message, playerRating, currentMoveContext, sessionHistory, gameContext } =
+    const { message, playerRating, currentFen, currentMoveContext, sessionHistory, gameContext } =
       body;
 
     if (!message?.trim()) {
@@ -23,12 +23,13 @@ export async function POST(req: NextRequest) {
     if (!isAiConfigured) {
       const demoResponse = getDemoCoachResponse(message);
       const encoder = new TextEncoder();
+      let interval: ReturnType<typeof setInterval>;
       const stream = new ReadableStream({
         start(controller) {
           // Stream demo response word by word for realistic feel
           const words = demoResponse.split(' ');
           let i = 0;
-          const interval = setInterval(() => {
+          interval = setInterval(() => {
             if (i < words.length) {
               const chunk = (i === 0 ? '' : ' ') + words[i];
               const data = JSON.stringify({
@@ -42,6 +43,9 @@ export async function POST(req: NextRequest) {
               clearInterval(interval);
             }
           }, 50);
+        },
+        cancel() {
+          clearInterval(interval);
         },
       });
 
@@ -57,23 +61,30 @@ export async function POST(req: NextRequest) {
     // Stream from OpenAI
     const openaiStream = await streamCoachingResponse(message, {
       playerRating,
+      currentFen,
       currentMoveContext,
       sessionHistory,
       gameContext,
     });
 
     const encoder = new TextEncoder();
+    let cancelled = false;
     const stream = new ReadableStream({
       async start(controller) {
         try {
           for await (const chunk of openaiStream) {
-            const data = JSON.stringify(chunk);
-            controller.enqueue(encoder.encode(`data: ${data}\n\n`));
+            if (cancelled) return;
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`));
           }
           controller.enqueue(encoder.encode('data: [DONE]\n\n'));
-        } finally {
           controller.close();
+        } catch (error) {
+          if (!cancelled) controller.error(error);
         }
+      },
+      cancel() {
+        cancelled = true;
+        openaiStream.controller.abort();
       },
     });
 
@@ -86,7 +97,16 @@ export async function POST(req: NextRequest) {
     });
   } catch (error) {
     console.error('Coach API error:', error);
-    return new Response(JSON.stringify({ error: 'Coaching service unavailable' }), {
+    const status = (error as { status?: number }).status;
+    const reason =
+      status === 401
+        ? 'The AI provider rejected your API key.'
+        : status === 404
+        ? 'The AI model set in `.env.local` is not available on your account.'
+        : status === 429
+        ? 'You have hit the AI provider rate limit. Wait a moment and try again.'
+        : 'The AI provider could not be reached. See the terminal running the app for details.';
+    return new Response(JSON.stringify({ error: reason }), {
       status: 500,
       headers: { 'Content-Type': 'application/json' },
     });
@@ -112,5 +132,5 @@ function getDemoCoachResponse(message: string): string {
   if (lowerMsg.includes('endgame')) {
     return "Endgames are where games are truly won or lost! Start with king and pawn endgames — learn the concept of opposition and key squares. Then study rook endgames, which are the most common. The golden rule: activate your king! In the endgame, the king is a powerful piece.";
   }
-  return "I'm your Checkmate AI coach! I analyze your games and help you understand your mistakes in plain language. Ask me about specific moves, openings, tactical patterns, or how to improve your overall game. To unlock full AI coaching, add your OpenAI API key to the `.env.local` file.";
+  return "I'm your Checkmate AI coach! I analyze your games and help you understand your mistakes in plain language. Ask me about specific moves, openings, tactical patterns, or how to improve your overall game. To unlock full AI coaching, add a Groq or OpenAI API key to the `.env.local` file.";
 }

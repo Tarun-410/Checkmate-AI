@@ -1,10 +1,12 @@
 'use client';
 
-import { useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useEffect } from 'react';
 import { Chessboard } from 'react-chessboard';
+import type { PromotionPieceOption } from 'react-chessboard/dist/chessboard/types';
 import { Chess } from 'chess.js';
 import { useAnalysisStore } from '@/store/analysis-store';
 import type { Square } from 'chess.js';
+import { uciToMove } from '@/lib/chess/analyze';
 
 // Custom board colors for dark chess theme
 const BOARD_COLORS = {
@@ -21,8 +23,40 @@ const MISTAKE_HIGHLIGHT_COLORS: Record<string, string> = {
   brilliant: 'rgba(6, 182, 212, 0.4)',
 };
 
+const LAST_MOVE_HIGHLIGHT_STYLE = { backgroundColor: 'rgba(255, 255, 51, 0.5)' };
+const SELECTED_SQUARE_STYLE = { backgroundColor: 'rgba(250, 204, 21, 0.45)' };
+const EMPTY_MOVE_HINT_STYLE = {
+  backgroundImage:
+    'radial-gradient(circle closest-side, rgba(15, 23, 42, 0.28) 26%, transparent 28%)',
+  cursor: 'pointer',
+};
+const CAPTURE_MOVE_HINT_STYLE = {
+  backgroundImage:
+    'radial-gradient(circle closest-side, transparent 78%, rgba(15, 23, 42, 0.32) 80%, rgba(15, 23, 42, 0.32) 94%, transparent 96%)',
+};
+
+function getPlayableChess(): Chess | null {
+  const state = useAnalysisStore.getState();
+  if (
+    state.gameMode !== 'play' ||
+    !state.liveGameStarted ||
+    state.liveIsAnalyzingMove ||
+    state.currentMoveIndex !== state.liveMoves.length - 1
+  ) {
+    return null;
+  }
+
+  try {
+    const chess = new Chess(state.liveCurrentFen);
+    if (chess.isGameOver() || chess.turn() !== 'w') return null;
+    return chess;
+  } catch {
+    return null;
+  }
+}
+
 interface ChessBoardComponentProps {
-  onLiveMove?: (san: string, fen: string) => void;
+  onLiveMove?: (uci: string) => void;
   showSuggestions?: boolean;
 }
 
@@ -32,149 +66,262 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
     currentMoveIndex,
     gameMode,
     liveCurrentFen,
-    liveSuggestedMove,
+    liveMoves,
+    liveGameStarted,
+    liveIsAnalyzingMove,
+    livePendingMove,
+    liveGameId,
   } = useAnalysisStore();
 
-  const validLiveSuggestion = useMemo(() => {
-    if (gameMode !== 'play' || !liveSuggestedMove || liveSuggestedMove.length < 4) return null;
+  const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
+  const [draggedSquare, setDraggedSquare] = useState<Square | null>(null);
+  const [pendingPromotion, setPendingPromotion] = useState<{ from: Square; to: Square } | null>(
+    null
+  );
 
-    try {
-      const chess = new Chess(liveCurrentFen);
-      const from = liveSuggestedMove.slice(0, 2) as Square;
-      const to = liveSuggestedMove.slice(2, 4) as Square;
-      const promotion = liveSuggestedMove.slice(4, 5) || undefined;
-      const move = chess.move({ from, to, promotion });
-      if (!move) return null;
-      return {
-        from,
-        to,
-      };
-    } catch {
-      return null;
-    }
-  }, [gameMode, liveCurrentFen, liveSuggestedMove]);
+  // Clear selection/promotion state on move, restart, navigation, or mode change
+  useEffect(() => {
+    setSelectedSquare(null);
+    setDraggedSquare(null);
+    setPendingPromotion(null);
+  }, [gameMode, liveGameStarted, liveCurrentFen, currentMoveIndex, liveGameId]);
 
   // Derive board FEN
   const boardFen = useMemo(() => {
     if (gameMode === 'play') {
       return liveCurrentFen;
     }
-    if (!analysisResult || currentMoveIndex < 0) {
+    if (analysisResult && currentMoveIndex < 0) {
+      return analysisResult.moves[0].fenBefore;
+    }
+    if (!analysisResult) {
       return 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
     }
     return analysisResult.moves[currentMoveIndex]?.fen ?? 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
   }, [gameMode, liveCurrentFen, analysisResult, currentMoveIndex]);
 
-  // Compute square highlights for mistakes at current position (only in review mode)
+  // Compute square highlights: last move + legal move hints in play mode, mistake/last move in review mode
   const squareStyles = useMemo(() => {
-    if (gameMode === 'play') return {};
+    if (gameMode === 'play') {
+      const styles: Record<string, Record<string, string | number>> = {};
+
+      const lastMove = livePendingMove
+        ? livePendingMove
+        : currentMoveIndex >= 0 && liveMoves[currentMoveIndex]
+        ? uciToMove(liveMoves[currentMoveIndex].uci)
+        : null;
+
+      if (lastMove) {
+        styles[lastMove.from] = { ...LAST_MOVE_HIGHLIGHT_STYLE };
+        styles[lastMove.to] = { ...LAST_MOVE_HIGHLIGHT_STYLE };
+      }
+
+      const activeSquare = draggedSquare ?? selectedSquare;
+      if (
+        !activeSquare ||
+        !liveGameStarted ||
+        liveIsAnalyzingMove ||
+        currentMoveIndex !== liveMoves.length - 1
+      ) {
+        return styles;
+      }
+
+      try {
+        const chess = new Chess(liveCurrentFen);
+        if (chess.isGameOver() || chess.turn() !== 'w') return styles;
+        const piece = chess.get(activeSquare);
+        if (!piece || piece.color !== 'w') return styles;
+
+        styles[activeSquare] = SELECTED_SQUARE_STYLE;
+
+        for (const move of chess.moves({ square: activeSquare, verbose: true })) {
+          const hasPiece = Boolean(chess.get(move.to));
+          styles[move.to] = {
+            ...styles[move.to],
+            ...(hasPiece ? CAPTURE_MOVE_HINT_STYLE : EMPTY_MOVE_HINT_STYLE),
+          };
+        }
+        return styles;
+      } catch {
+        return styles;
+      }
+    }
+
     if (!analysisResult || currentMoveIndex < 0) return {};
 
     const currentMove = analysisResult.moves[currentMoveIndex];
     if (!currentMove) return {};
 
+    const { from, to } = uciToMove(currentMove.uci);
     const mistakeType = currentMove.mistakeType;
-    if (mistakeType === 'best' || mistakeType === 'good') return {};
+    const mistakeColor =
+      mistakeType !== 'best' && mistakeType !== 'good'
+        ? MISTAKE_HIGHLIGHT_COLORS[mistakeType]
+        : undefined;
 
-    const color = MISTAKE_HIGHLIGHT_COLORS[mistakeType];
-    if (!color) return {};
-
-    // Try to highlight the square of the moved piece
-    try {
-      const chess = new Chess();
-      if (currentMoveIndex > 0) {
-        const prevFen = analysisResult.moves[currentMoveIndex - 1]?.fen ?? 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
-        chess.load(prevFen);
-      }
-      const san = currentMove.san;
-      const move = chess.move(san);
-      if (move) {
-        return {
-          [move.to as string]: { backgroundColor: color },
-          [move.from as string]: { backgroundColor: `${color.replace('0.4', '0.2').replace('0.45', '0.2').replace('0.35', '0.15')}` },
-        };
-      }
-    } catch {
-      // Position parsing failed — return empty
+    if (mistakeColor) {
+      return {
+        [to]: { backgroundColor: mistakeColor },
+        [from]: { backgroundColor: mistakeColor.replace(/0\.\d+\)/, '0.2)') },
+      };
     }
 
-    return {};
-  }, [gameMode, analysisResult, currentMoveIndex]);
+    return {
+      [from]: LAST_MOVE_HIGHLIGHT_STYLE,
+      [to]: LAST_MOVE_HIGHLIGHT_STYLE,
+    };
+  }, [
+    gameMode,
+    draggedSquare,
+    selectedSquare,
+    liveGameStarted,
+    liveIsAnalyzingMove,
+    livePendingMove,
+    currentMoveIndex,
+    liveMoves,
+    liveCurrentFen,
+    analysisResult,
+  ]);
 
-  // Compute visual helper arrows (best move suggestions)
+  // Arrow showing what Stockfish would have played instead
   const boardArrows = useMemo(() => {
-    if (!showSuggestions) return [];
-    if (gameMode === 'play') {
-      if (validLiveSuggestion) {
-        return [[validLiveSuggestion.from, validLiveSuggestion.to]];
-      }
-      return [];
-    }
-
-    if (!analysisResult || currentMoveIndex < 0) return [];
-
-    const currentMove = analysisResult.moves[currentMoveIndex];
-    if (!currentMove?.bestMove || currentMove.mistakeType === 'best') return [];
-
-    // Parse UCI move (e.g. "e2e4") into from/to squares
-    const uci = currentMove.bestMove;
-    if (uci.length >= 4) {
-      const from = uci.slice(0, 2) as Square;
-      const to = uci.slice(2, 4) as Square;
-      return [[from, to]];
-    }
-    return [];
-  }, [gameMode, validLiveSuggestion, analysisResult, currentMoveIndex, showSuggestions]);
+    const moves = gameMode === 'play' ? liveMoves : analysisResult?.moves;
+    const move = moves?.[currentMoveIndex];
+    if (!showSuggestions || !move?.bestMove || move.mistakeType === 'best') return [];
+    const { from, to } = uciToMove(move.bestMove);
+    return [[from as Square, to as Square]];
+  }, [gameMode, liveMoves, analysisResult, currentMoveIndex, showSuggestions]);
 
   // Handle piece dragging validity
   const isDraggablePiece = useCallback(
     (args: { piece: string }) => {
-      const state = useAnalysisStore.getState();
-      if (state.gameMode !== 'play') return false;
-      if (!state.liveGameStarted) return false;
-
-      // Allow dragging only at the latest position
-      if (state.liveMoves.length > 0 && state.liveCurrentFen !== state.liveMoves[state.liveMoves.length - 1].fen) {
-        return false;
-      }
-
-      const chess = new Chess(state.liveCurrentFen);
-      // Only allow drag if game is active, it's White's turn, and the piece is White
-      return (
-        !chess.isGameOver() &&
-        chess.turn() === 'w' &&
-        args.piece.startsWith('w')
-      );
+      const chess = getPlayableChess();
+      return Boolean(chess && args.piece.startsWith('w'));
     },
     []
   );
 
-  // Handle piece drop move validation
-  const onPieceDrop = useCallback(
-    (sourceSquare: string, targetSquare: string) => {
-      const state = useAnalysisStore.getState();
-      if (state.gameMode !== 'play') return false;
-      if (!state.liveGameStarted) return false;
+  const onPieceDragBegin = useCallback((piece: string, sourceSquare: Square) => {
+    const chess = getPlayableChess();
+    if (!chess || !piece.startsWith('w')) return;
+    setSelectedSquare(null);
+    setDraggedSquare(sourceSquare);
+  }, []);
+
+  const onPieceDragEnd = useCallback(() => {
+    setDraggedSquare(null);
+  }, []);
+
+  const onPromotionCheck = useCallback(
+    (sourceSquare: Square, targetSquare: Square, piece: string) => {
+      if (piece !== 'wP') return false;
+      const chess = getPlayableChess();
+      if (!chess) return false;
+
+      const isPromo = chess
+        .moves({ square: sourceSquare, verbose: true })
+        .some((m) => m.to === targetSquare && m.isPromotion());
+
+      if (isPromo) {
+        setPendingPromotion({ from: sourceSquare, to: targetSquare });
+        setDraggedSquare(null);
+        setSelectedSquare(null);
+      }
+      return isPromo;
+    },
+    []
+  );
+
+  const onPromotionPieceSelect = useCallback(
+    (piece?: PromotionPieceOption) => {
+      const promotion = pendingPromotion;
+      setPendingPromotion(null);
+      setSelectedSquare(null);
+      setDraggedSquare(null);
+
+      if (!piece || !promotion) {
+        return false;
+      }
+
+      const chess = getPlayableChess();
+      if (!chess) return false;
 
       try {
-        const chess = new Chess(state.liveCurrentFen);
+        const move = chess.move({
+          from: promotion.from,
+          to: promotion.to,
+          promotion: piece[1].toLowerCase(),
+        });
+        onLiveMove?.(move.lan);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [pendingPromotion, onLiveMove]
+  );
+
+  const onSquareClick = useCallback(
+    (square: Square) => {
+      const chess = getPlayableChess();
+      if (!chess) {
+        setSelectedSquare(null);
+        return;
+      }
+
+      if (selectedSquare) {
+        if (square === selectedSquare) {
+          setSelectedSquare(null);
+          return;
+        }
+
+        const legalMoves = chess.moves({ square: selectedSquare, verbose: true });
+        const matchingMoves = legalMoves.filter((m) => m.to === square);
+
+        if (matchingMoves.length > 0) {
+          if (matchingMoves[0].isPromotion()) {
+            setPendingPromotion({ from: selectedSquare, to: square });
+            setSelectedSquare(null);
+            return;
+          }
+
+          setSelectedSquare(null);
+          onLiveMove?.(matchingMoves[0].lan);
+          return;
+        }
+      }
+
+      const clickedPiece = chess.get(square);
+      if (clickedPiece && clickedPiece.color === 'w') {
+        setSelectedSquare(square);
+      } else {
+        setSelectedSquare(null);
+      }
+    },
+    [selectedSquare, onLiveMove]
+  );
+
+  // The board's built-in picker passes the chosen promotion piece (e.g. "wN")
+  const onPieceDrop = useCallback(
+    (sourceSquare: string, targetSquare: string, piece: string) => {
+      setDraggedSquare(null);
+      setSelectedSquare(null);
+      const chess = getPlayableChess();
+      if (!chess) {
+        return false;
+      }
+
+      try {
         const move = chess.move({
           from: sourceSquare as Square,
           to: targetSquare as Square,
-          promotion: 'q',
+          promotion: piece[1].toLowerCase(),
         });
-
-        if (move) {
-          state.setLiveCurrentFen(chess.fen());
-          if (onLiveMove) {
-            onLiveMove(move.san, chess.fen());
-          }
-          return true;
-        }
+        onLiveMove?.(move.lan);
+        return true;
       } catch {
-        // Invalid move
+        return false; // illegal move
       }
-      return false;
     },
     [onLiveMove]
   );
@@ -196,7 +343,15 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
           boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
         }}
         isDraggablePiece={isDraggablePiece}
+        onPieceDragBegin={onPieceDragBegin}
+        onPieceDragEnd={onPieceDragEnd}
         onPieceDrop={onPieceDrop}
+        onSquareClick={onSquareClick}
+        onPromotionCheck={onPromotionCheck}
+        showPromotionDialog={Boolean(pendingPromotion)}
+        promotionToSquare={pendingPromotion?.to ?? null}
+        onPromotionPieceSelect={onPromotionPieceSelect}
+        promotionDialogVariant="vertical"
         animationDuration={200}
       />
     </div>

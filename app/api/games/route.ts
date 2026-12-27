@@ -5,13 +5,26 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient } from '@/lib/supabase/server';
 
-export async function GET(_req: NextRequest) {
+export async function GET(req: NextRequest) {
   try {
     const supabase = createServerClient();
-    const { data: { session } } = await supabase.auth.getSession();
+    const { data: { user } } = await supabase.auth.getUser();
 
-    if (!session) {
+    if (!user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const id = req.nextUrl.searchParams.get('id');
+    if (id) {
+      const { data: game } = await supabase
+        .from('analyzed_games')
+        .select('id, pgn')
+        .eq('id', id)
+        .eq('user_id', user.id)
+        .maybeSingle();
+      return game
+        ? NextResponse.json({ game })
+        : NextResponse.json({ error: 'Game not found' }, { status: 404 });
     }
 
     const { data: games, error } = await supabase
@@ -21,7 +34,7 @@ export async function GET(_req: NextRequest) {
         blunder_count, inaccuracy_count, mistake_count,
         average_accuracy, created_at
       `)
-      .eq('user_id', session.user.id)
+      .eq('user_id', user.id)
       .order('created_at', { ascending: false })
       .limit(20);
 
@@ -40,24 +53,33 @@ export async function GET(_req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const supabase = createServerClient();
-    const { data: { session } } = await supabase.auth.getSession();
+    const { data: { user } } = await supabase.auth.getUser();
 
-    if (!session) {
+    if (!user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const body = await req.json();
-    const { pgn, title, opponentName, analysis } = body;
+    const body = await req.json().catch(() => null);
+    const { pgn, title, opponentName, analysis } = body ?? {};
+    if (
+      typeof pgn !== 'string' ||
+      !pgn.trim() ||
+      pgn.length > 100_000 ||
+      !Array.isArray(analysis?.moves) ||
+      !Array.isArray(analysis?.mistakes)
+    ) {
+      return NextResponse.json({ error: 'Invalid game data' }, { status: 400 });
+    }
 
     // Save the analyzed game
     const { data: game, error: gameError } = await supabase
       .from('analyzed_games')
       .insert({
-        user_id: session.user.id,
+        user_id: user.id,
         pgn,
         title: title ?? `Game ${new Date().toLocaleDateString()}`,
         opponent_name: opponentName,
-        total_moves: analysis.moves?.length ?? 0,
+        total_moves: analysis.moves.length,
         blunder_count: analysis.blunderCount ?? 0,
         inaccuracy_count: analysis.inaccuracyCount ?? 0,
         mistake_count: analysis.mistakeCount ?? 0,
@@ -87,7 +109,11 @@ export async function POST(req: NextRequest) {
         .from('game_mistakes')
         .insert(mistakesData);
 
-      if (mistakesError) console.error('Failed to save mistakes:', mistakesError);
+      if (mistakesError) {
+        // Don't leave a half-saved game behind
+        await supabase.from('analyzed_games').delete().eq('id', game.id);
+        throw mistakesError;
+      }
     }
 
     return NextResponse.json({ game, gameId: game.id });

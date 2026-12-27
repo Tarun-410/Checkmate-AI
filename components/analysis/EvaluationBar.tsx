@@ -2,6 +2,7 @@
 
 import { useMemo } from 'react';
 import { useAnalysisStore } from '@/store/analysis-store';
+import { formatEval } from '@/lib/chess/mistake-detector';
 
 // Convert centipawn evaluation to bar height percentage (0-100)
 // From Black's perspective (bar fills from bottom = white advantage)
@@ -12,45 +13,17 @@ function evalToBarHeight(centipawns: number): number {
   return Math.round(50 + (clamped / 800) * 50);
 }
 
-function formatEvalDisplay(centipawns: number, mate?: number): string {
-  if (mate !== undefined) {
-    return mate > 0 ? `M${mate}` : `-M${Math.abs(mate)}`;
-  }
-  const pawns = centipawns / 100;
-  if (pawns > 0) return `+${pawns.toFixed(1)}`;
-  return `${pawns.toFixed(1)}`;
-}
-
 export function EvaluationBar() {
   const { analysisResult, currentMoveIndex, gameMode, liveMoves } = useAnalysisStore();
 
   const { evalDisplay, barHeight, evalSign } = useMemo(() => {
-    if (gameMode === 'play') {
-      if (liveMoves.length === 0) {
-        return { evalDisplay: '0.0', barHeight: 50, evalSign: 'equal' };
-      }
-      const lastMove = liveMoves[liveMoves.length - 1];
-      const eval_ = lastMove.evalAfter;
-      const height = evalToBarHeight(eval_);
-      const display = formatEvalDisplay(eval_);
-      const sign = eval_ > 10 ? 'white' : eval_ < -10 ? 'black' : 'equal';
-
-      return { evalDisplay: display, barHeight: height, evalSign: sign };
-    }
-
-    if (!analysisResult || currentMoveIndex < 0) {
-      return { evalDisplay: '0.0', barHeight: 50, evalSign: 'equal' };
-    }
-
-    const move = analysisResult.moves[currentMoveIndex];
-    if (!move) return { evalDisplay: '0.0', barHeight: 50, evalSign: 'equal' };
-
-    const eval_ = move.evalAfter;
-    const height = evalToBarHeight(eval_);
-    const display = formatEvalDisplay(eval_);
-    const sign = eval_ > 10 ? 'white' : eval_ < -10 ? 'black' : 'equal';
-
-    return { evalDisplay: display, barHeight: height, evalSign: sign };
+    const moves = gameMode === 'play' ? liveMoves : analysisResult?.moves;
+    const score = moves?.[currentMoveIndex]?.evalAfter ?? 0;
+    return {
+      evalDisplay: formatEval(score),
+      barHeight: evalToBarHeight(score),
+      evalSign: score > 10 ? 'white' : score < -10 ? 'black' : 'equal',
+    };
   }, [analysisResult, currentMoveIndex, gameMode, liveMoves]);
 
   return (

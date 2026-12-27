@@ -55,8 +55,7 @@ export function MistakeCard({ mistake, isSelected, onClick }: MistakeCardProps) 
   if (!config || !config.bgColor) return null;
 
   const evalSwingPawns = Math.abs(mistake.evalSwing / 100).toFixed(1);
-  const evalBefore = (mistake.evalBefore / 100).toFixed(1);
-  const evalAfter = (mistake.evalAfter / 100).toFixed(1);
+  const side = mistake.positionFen.split(' ')[1] === 'w' ? 'White' : 'Black';
 
   return (
     <motion.div
@@ -89,7 +88,7 @@ export function MistakeCard({ mistake, isSelected, onClick }: MistakeCardProps) 
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-sm font-bold text-[#f1f5f9]">
-                Move {mistake.moveNumber}.
+                Move {mistake.moveNumber}{side === 'Black' ? '...' : '.'}
               </span>
               <code className="text-sm font-mono font-semibold" style={{ color: config.color }}>
                 {mistake.moveSan}
@@ -107,15 +106,13 @@ export function MistakeCard({ mistake, isSelected, onClick }: MistakeCardProps) 
             </div>
             {/* Eval swing */}
             <div className="flex items-center gap-2 mt-0.5 text-xs text-[#64748b]">
-              <span>
-                {parseFloat(evalBefore) >= 0 ? '+' : ''}{evalBefore}
-              </span>
+              <span title="Evaluation from White's side">{formatEval(mistake.evalBefore)}</span>
               <ArrowRight className="w-3 h-3" />
-              <span style={{ color: config.color }}>
-                {parseFloat(evalAfter) >= 0 ? '+' : ''}{evalAfter}
+              <span title="Evaluation from White's side" style={{ color: config.color }}>
+                {formatEval(mistake.evalAfter)}
               </span>
               <span className="ml-1 font-semibold" style={{ color: config.color }}>
-                ({evalSwingPawns}↓)
+                ({side} lost {evalSwingPawns})
               </span>
               {mistake.bestMoveSan && (
                 <>
@@ -163,7 +160,7 @@ export function MistakeCard({ mistake, isSelected, onClick }: MistakeCardProps) 
   );
 }
 
-import { calculateAccuracy } from '@/lib/chess/mistake-detector';
+import { calculateAccuracy, extractMistakes, formatEval } from '@/lib/chess/mistake-detector';
 import { useMemo } from 'react';
 
 // ============================================================
@@ -181,26 +178,12 @@ export function MistakeList() {
 
   const isPlayMode = gameMode === 'play';
 
-  // Construct mistakes list dynamically
-  const mistakes = useMemo(() => {
+  const mistakes = useMemo<GameMistake[]>(() => {
     if (isPlayMode) {
-      const significant = liveMoves.filter(
-        (m) =>
-          m.mistakeType === 'blunder' ||
-          m.mistakeType === 'mistake' ||
-          m.mistakeType === 'inaccuracy'
-      );
-      return significant.map((m) => ({
-        moveNumber: m.moveNumber,
-        moveSan: m.san,
-        mistakeType: m.mistakeType,
-        evalBefore: m.evalBefore,
-        evalAfter: m.evalAfter,
-        evalSwing: m.evalSwing,
-        bestMoveSan: m.bestMoveSan,
-        positionFen: m.fen,
-        aiExplanation: m.aiExplanation ?? '',
-      })) as GameMistake[];
+      return extractMistakes(liveMoves).map((m) => ({
+        ...m,
+        aiExplanation: liveMoves[m.ply].aiExplanation ?? '',
+      }));
     }
     return analysisResult?.mistakes ?? [];
   }, [isPlayMode, liveMoves, analysisResult]);
@@ -263,23 +246,15 @@ export function MistakeList() {
       <div className="space-y-2 max-h-[400px] overflow-y-auto pr-1">
         {mistakes.map((mistake, i) => (
           <MistakeCard
-            key={`${mistake.moveNumber}-${mistake.moveSan}-${i}`}
+            key={mistake.ply}
             mistake={mistake}
-            isSelected={selectedMistake?.moveNumber === mistake.moveNumber}
+            isSelected={selectedMistake?.ply === mistake.ply}
             onClick={() => {
               setSelectedMistake(mistake);
+              setCurrentMoveIndex(mistake.ply);
               if (isPlayMode) {
-                const moveIdx = liveMoves.findIndex((m) => m.fen === mistake.positionFen);
-                if (moveIdx >= 0) {
-                  setCurrentMoveIndex(moveIdx);
-                  useAnalysisStore.setState({ liveCurrentFen: mistake.positionFen });
-                }
-                return;
+                useAnalysisStore.setState({ liveCurrentFen: liveMoves[mistake.ply].fen });
               }
-              const moveIdx = analysisResult?.moves.findIndex(
-                (m) => m.moveNumber === mistake.moveNumber && m.san === mistake.moveSan
-              ) ?? -1;
-              if (moveIdx >= 0) setCurrentMoveIndex(moveIdx);
             }}
           />
         ))}

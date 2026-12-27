@@ -7,13 +7,13 @@ import { validatePgn } from '@/lib/chess/pgn-parser';
 import { Upload, FileText, Loader2, Sparkles, X } from 'lucide-react';
 
 // Sample PGN for demo/testing
-const SAMPLE_PGN = `[Event "Casual Game"]
-[Site "Chess.com"]
-[White "Player1"]
-[Black "Player2"]
+const SAMPLE_PGN = `[Event "Opera Game"]
+[Site "Paris"]
+[White "Paul Morphy"]
+[Black "Duke Karl / Count Isouard"]
 [Result "1-0"]
 
-1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Nxe4 6. d4 b5 7. Bb3 d5 8. dxe5 Be6 9. Be3 Be7 10. c3 O-O 11. Nbd2 Nxd2 12. Qxd2 Na5 13. Bc2 Nc4 14. Qe2 Nxe3 15. fxe3 c5 16. Nd4 Bc4 17. Qf2 c4 18. b3 cxb3 19. Bxb3 Bxb3 20. axb3 Qb6 21. Rfb1 a5 22. Kh1 a4 23. b4 Qd8 24. Nxb5 Ra6 25. Nd4 Qh4 26. Nf3 Qh5 27. Rxa4 Rxa4 28. Qxa4 Qa5 29. Qxa5 1-0`;
+1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6 7. Qb3 Qe7 8. Nc3 c6 9. Bg5 b5 10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7 14. Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8# 1-0`;
 
 export function PGNInput() {
   const { pgn, setPgn, isAnalyzing } = useAnalysisStore();

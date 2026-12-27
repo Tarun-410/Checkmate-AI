@@ -6,25 +6,39 @@ import OpenAI from 'openai';
 import type { CoachingMessage, MistakeType } from '@/types';
 import { getCoachDifficultyByRating } from '@/lib/chess/coach-difficulty';
 
-const provider = process.env.CHATBOT_PROVIDER ?? 'openai';
-const isGroq = provider === 'groq';
+// Ignore the placeholder values copied from .env.local.example
+const realKey = (key?: string) => (key && !key.includes('your-') ? key : undefined);
+const openAIKey = realKey(process.env.OPENAI_API_KEY);
+const groqKey = realKey(process.env.GROQ_API_KEY);
+// A Groq key pasted into OPENAI_API_KEY by accident
+const misplacedGroqKey = openAIKey?.startsWith('gsk_') ? openAIKey : undefined;
 
-// Auto-detect Groq keys if they put it in the OpenAI key by accident
-const isGroqKey = (key?: string) => key?.startsWith('gsk_');
+// An explicit CHATBOT_PROVIDER always wins; otherwise pick whichever key exists
+const provider = process.env.CHATBOT_PROVIDER?.toLowerCase();
+const useGroq =
+  provider === 'groq' ||
+  (provider !== 'openai' && Boolean(groqKey || misplacedGroqKey));
 
-const rawOpenAIKey = process.env.OPENAI_API_KEY;
-const rawGroqKey = process.env.GROQ_API_KEY;
-
-const useGroq = isGroq || isGroqKey(rawOpenAIKey) || !!rawGroqKey;
-
-const apiKey = useGroq 
-  ? (rawGroqKey || rawOpenAIKey)
-  : rawOpenAIKey;
+const apiKey = useGroq
+  ? groqKey || misplacedGroqKey
+  : misplacedGroqKey
+  ? undefined
+  : openAIKey;
 
 const baseURL = useGroq ? 'https://api.groq.com/openai/v1' : undefined;
-const MODEL = useGroq 
-  ? (process.env.GROQ_MODEL ?? 'llama-3.3-70b-versatile')
+// Groq has shut these down, and older .env.local files still name them
+const RETIRED_GROQ_MODELS = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
+const groqModel = process.env.GROQ_MODEL;
+const MODEL = useGroq
+  ? groqModel && !RETIRED_GROQ_MODELS.includes(groqModel)
+    ? groqModel
+    : 'openai/gpt-oss-120b'
   : (process.env.OPENAI_MODEL ?? 'gpt-4o-mini');
+
+// gpt-oss models think before answering, and that thinking uses up max_tokens
+const isReasoningModel = MODEL.includes('gpt-oss');
+const reasoning = isReasoningModel ? { reasoning_effort: 'low' as const } : {};
+const headroom = isReasoningModel ? 1000 : 0;
 
 const openai = new OpenAI({
   apiKey: apiKey || 'dummy-key',
@@ -77,25 +91,18 @@ export async function generateMistakeExplanations(
 ): Promise<string[]> {
   if (mistakes.length === 0) return [];
 
-  // Build a structured prompt with all mistakes
-  const mistakeDescriptions = mistakes
+  const list = mistakes
     .map((m, i) => {
-      const swingPawns = Math.abs(m.evalSwing / 100).toFixed(1);
-      return `Mistake ${i + 1}: Move ${m.moveNumber} — ${m.moveSan} (${m.mistakeType}, ${swingPawns} pawn swing)${
-        m.bestMoveSan ? `. Better move was ${m.bestMoveSan}.` : ''
-      }`;
+      const lost = Math.abs(m.evalSwing / 100).toFixed(1);
+      return `${i + 1}. ${m.moveSan} on move ${m.moveNumber} (${m.mistakeType}, lost ${lost} pawns). Stockfish preferred ${m.bestMoveSan ?? 'another move'}. FEN before the move: ${m.positionFen}`;
     })
     .join('\n');
 
-  const prompt = `A chess player made the following mistakes in their game. Generate a brief, friendly coaching explanation for EACH mistake. Return exactly ${mistakes.length} explanations, one per line, numbered 1. 2. etc.
+  const prompt = `Explain each of these chess moves in 1-3 encouraging sentences: why it has the stated classification and what was missed. Only claim tactics you can verify from the FEN.
 
-${mistakeDescriptions}
+${list}
 
-Each explanation should:
-- Explain WHY the move was a ${mistakes[0].mistakeType}
-- Mention what threat or tactic was missed
-- Be 1-3 sentences maximum
-- Be encouraging and educational`;
+Reply with JSON only: {"explanations": ["...", "..."]} with exactly ${mistakes.length} strings in the same order.`;
 
   try {
     const response = await openai.chat.completions.create({
@@ -104,33 +111,19 @@ Each explanation should:
         { role: 'system', content: getCoachingSystemPrompt(playerRating) },
         { role: 'user', content: prompt },
       ],
-      temperature: 0.7,
-      max_tokens: 1000,
+      temperature: 0.5,
+      max_tokens: Math.min(4000, 200 + mistakes.length * 120) + headroom,
+      ...reasoning,
+      response_format: { type: 'json_object' },
     });
 
-    const content = response.choices[0]?.message?.content ?? '';
-
-    // Parse numbered explanations
-    const lines = content
-      .split('\n')
-      .filter((l) => l.trim())
-      .filter((l) => /^\d+\./.test(l.trim()))
-      .map((l) => l.replace(/^\d+\.\s*/, '').trim());
-
-    // Pad with fallback if parsing fails
-    while (lines.length < mistakes.length) {
-      lines.push(`Move ${mistakes[lines.length]?.moveNumber} was a ${mistakes[lines.length]?.mistakeType} that gave up significant material or position.`);
-    }
-
-    return lines.slice(0, mistakes.length);
+    const parsed = JSON.parse(response.choices[0]?.message?.content ?? '{}');
+    return Array.isArray(parsed.explanations)
+      ? parsed.explanations.map((e: unknown) => (typeof e === 'string' ? e : ''))
+      : [];
   } catch (error) {
-    console.error('OpenAI API error:', error);
-    // Return fallback explanations if API fails
-    return mistakes.map(
-      (m) => `Move ${m.moveNumber} (${m.moveSan}) was a ${m.mistakeType} with a ${Math.abs(m.evalSwing / 100).toFixed(1)} pawn evaluation swing.${
-        m.bestMoveSan ? ` The better move was ${m.bestMoveSan}.` : ''
-      }`
-    );
+    console.error('AI explanation error:', error);
+    return []; // the client shows an engine-based fallback
   }
 }
 
@@ -164,6 +157,10 @@ export async function streamCoachingResponse(
     });
   }
 
+  if (context.currentFen) {
+    messages.push({ role: 'system', content: `Board position (FEN): ${context.currentFen}` });
+  }
+
   if (context.currentMoveContext) {
     messages.push({
       role: 'system',
@@ -175,6 +172,8 @@ export async function streamCoachingResponse(
   if (context.sessionHistory) {
     const recentHistory = context.sessionHistory.slice(-10);
     for (const msg of recentHistory) {
+      // Never let the client inject system messages
+      if ((msg.role !== 'user' && msg.role !== 'assistant') || !msg.content) continue;
       messages.push({
         role: msg.role,
         content: msg.content,
@@ -188,7 +187,8 @@ export async function streamCoachingResponse(
     model: MODEL,
     messages,
     temperature: 0.8,
-    max_tokens: 600,
+    max_tokens: 600 + headroom,
+    ...reasoning,
     stream: true,
   });
 }

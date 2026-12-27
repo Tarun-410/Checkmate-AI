@@ -1,98 +1,103 @@
 // ============================================================
-// useGameAnalysis Hook — Orchestrates full game analysis pipeline
-// PGN → Positions → Stockfish → Classify → OpenAI → Display
+// useGameAnalysis — PGN → Stockfish (browser) → AI explanations → save
 // ============================================================
 'use client';
 
 import { useCallback } from 'react';
-import { Chess } from 'chess.js';
 import { useAnalysisStore } from '@/store/analysis-store';
-import { parsePgn } from '@/lib/chess/pgn-parser';
-import {
-  buildMovesWithClassification,
-  extractMistakes,
-  calculateAccuracy,
-  filterSignificantMistakes,
-} from '@/lib/chess/mistake-detector';
+import { parsePgn, extractPgnMetadata } from '@/lib/chess/pgn-parser';
+import { buildMove } from '@/lib/chess/analyze';
+import { evaluatePosition } from '@/lib/chess/engine';
+import { extractMistakes, calculateAccuracy } from '@/lib/chess/mistake-detector';
 import type { AnalysisResult, ChessMove } from '@/types';
 
-/**
- * Hook that provides the analyzeGame function
- * Coordinates between PGN parser, Stockfish, and OpenAI API
- */
-export function useGameAnalysis() {
-  const { setAnalyzing, setAnalysisResult, setAnalysisError, pgn } =
-    useAnalysisStore();
+let latestRun = 0;
 
-  const analyzeGame = useCallback(
-    async (pgnInput: string, playerRating?: number) => {
-      setAnalyzing(true);
-      setAnalysisError(null);
-
-      try {
-        // Step 1: Parse PGN into positions
-        const parseResult = parsePgn(pgnInput);
-        if (!parseResult.isValid) {
-          setAnalysisError(parseResult.error ?? 'Invalid PGN');
-          return;
-        }
-
-        const { positions } = parseResult;
-        if (positions.length === 0) {
-          setAnalysisError('No moves found in the PGN.');
-          return;
-        }
-
-        // Step 2: Run Stockfish analysis via API route
-        // We send positions to the server-side API which runs mock analysis
-        // In production, this would call actual Stockfish WASM client-side
-        const analysisResponse = await fetch('/api/analyze', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            pgn: pgnInput,
-            positions: positions.map((p) => ({ fen: p.fen, san: p.san })),
-            playerRating,
-          }),
-        });
-
-        if (!analysisResponse.ok) {
-          const err = await analysisResponse.json();
-          throw new Error(err.error ?? 'Analysis failed');
-        }
-
-        const result: AnalysisResult = await analysisResponse.json();
-
-        setAnalysisResult(result);
-      } catch (err) {
-        const message =
-          err instanceof Error ? err.message : 'Unknown error occurred';
-        setAnalysisError(message);
-      }
-    },
-    [setAnalyzing, setAnalysisResult, setAnalysisError]
-  );
-
-  return { analyzeGame };
+async function explain(
+  mistakes: ReturnType<typeof extractMistakes>,
+  playerRating?: number
+): Promise<string[]> {
+  if (mistakes.length === 0) return [];
+  try {
+    const response = await fetch('/api/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mistakes, playerRating }),
+    });
+    if (!response.ok) return [];
+    return (await response.json()).explanations ?? [];
+  } catch {
+    return []; // the engine analysis is still worth showing
+  }
 }
 
-/**
- * Generate mock evaluations for demo mode (when no API keys configured)
- * Creates realistic-looking evaluations for a game
- */
-export function generateMockEvaluations(
-  positions: Array<{ fen: string; san: string }>
-): Array<{ score: number; bestMove: string; bestMoveSan?: string }> {
-  let score = 0;
-  return positions.map((_, i) => {
-    // Simulate evaluation drift with occasional swings
-    const drift = (Math.random() - 0.48) * 30;
-    const suddenSwing = Math.random() < 0.08 ? (Math.random() - 0.5) * 300 : 0;
-    score = Math.max(-800, Math.min(800, score + drift + suddenSwing));
-    return {
-      score: Math.round(score),
-      bestMove: 'e2e4', // mock best move
-      bestMoveSan: 'e4',
-    };
-  });
+export function useGameAnalysis() {
+  const analyzeGame = useCallback(async (pgn: string, playerRating?: number) => {
+    const run = ++latestRun;
+    const store = useAnalysisStore.getState();
+    // A newer run, or "New Game", makes this one obsolete
+    const stale = () => run !== latestRun || !useAnalysisStore.getState().isAnalyzing;
+
+    const parsed = parsePgn(pgn);
+    if (!parsed.isValid) {
+      store.setAnalysisError(parsed.error ?? 'Invalid PGN');
+      return;
+    }
+    store.startAnalysis();
+
+    try {
+      const { positions } = parsed;
+      const moves: ChessMove[] = [];
+      let before = await evaluatePosition(positions[0].fenBefore);
+      for (let i = 0; i < positions.length; i++) {
+        const position = positions[i];
+        const after = await evaluatePosition(position.fen);
+        if (stale()) return;
+        moves.push(buildMove(position.fenBefore, position.uci, before, after));
+        before = after;
+        useAnalysisStore.setState({ analysisProgress: { done: i + 1, total: positions.length } });
+      }
+
+      const found = extractMistakes(moves);
+      const explanations = await explain(found, playerRating);
+      if (stale()) return;
+
+      const mistakes = found.map((m, i) => ({
+        ...m,
+        aiExplanation:
+          explanations[i] ||
+          `${m.moveSan} was ${m.mistakeType === 'inaccuracy' ? 'an inaccuracy' : `a ${m.mistakeType}`}.${
+            m.bestMoveSan ? ` Stockfish preferred ${m.bestMoveSan}.` : ''
+          }`,
+      }));
+      const count = (type: string) => mistakes.filter((m) => m.mistakeType === type).length;
+      const result: AnalysisResult = {
+        moves,
+        mistakes,
+        blunderCount: count('blunder'),
+        mistakeCount: count('mistake'),
+        inaccuracyCount: count('inaccuracy'),
+        averageAccuracy: calculateAccuracy(moves),
+      };
+      store.setAnalysisResult(result);
+
+      // Save for signed-in users; signed-out users get a 401, which is fine
+      const headers = extractPgnMetadata(pgn);
+      fetch('/api/games', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pgn,
+          title: headers.White && headers.Black ? `${headers.White} vs ${headers.Black}` : undefined,
+          analysis: result,
+        }),
+      }).catch((err) => console.error('Could not save game:', err));
+    } catch (err) {
+      if (!stale()) {
+        store.setAnalysisError(err instanceof Error ? err.message : 'Analysis failed');
+      }
+    }
+  }, []);
+
+  return { analyzeGame };
 }

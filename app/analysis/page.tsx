@@ -10,13 +10,13 @@ import { PGNInput } from '@/components/analysis/PGNInput';
 import { CoachingChat, MarkdownRenderer } from '@/components/coaching/CoachingChat';
 import { useAnalysisStore } from '@/store/analysis-store';
 import { Chess } from 'chess.js';
+import { useLivePlay } from '@/hooks/useLivePlay';
 import { formatEval } from '@/lib/chess/mistake-detector';
 import {
   COACH_DIFFICULTIES,
   DEFAULT_COACH_DIFFICULTY,
   getCoachDifficultyById,
 } from '@/lib/chess/coach-difficulty';
-import type { ChessMove } from '@/types';
 import {
   ChevronLeft,
   ChevronRight,
@@ -35,6 +35,10 @@ import {
 
 type ActiveTab = 'input' | 'moves' | 'mistakes' | 'coach' | 'play';
 
+const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+const WELCOME =
+  'Welcome to Play vs Coach mode! Make your first move as White by dragging a piece.';
+
 export default function AnalysisPage() {
   const {
     isAnalyzing,
@@ -46,48 +50,36 @@ export default function AnalysisPage() {
     setGameMode,
     liveCurrentFen,
     setLiveCurrentFen,
-    setLiveSuggestedMove,
-    liveSuggestedMoveSan,
-    setLiveSuggestedMoveSan,
     liveCoachFeedback,
     setLiveCoachFeedback,
     liveMoves,
-    setLiveMoves,
-    liveClassification,
-    setLiveClassification,
     liveIsAnalyzingMove,
-    setLiveIsAnalyzingMove,
     resetLiveGame,
     liveGameStarted,
     setLiveGameStarted,
+    analysisProgress,
+    analysisError,
+    setPgn,
   } = useAnalysisStore();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('input');
   const [showSuggestions, setShowSuggestions] = useState(true);
-  const [isBotThinking, setIsBotThinking] = useState(false);
   const [coachDifficulty, setCoachDifficulty] = useState(DEFAULT_COACH_DIFFICULTY);
 
   const coachRating = getCoachDifficultyById(coachDifficulty).rating;
+  const { playTurn, playBotMove } = useLivePlay(coachDifficulty);
 
-  const resolveLegalSuggestion = (fen: string, uci?: string | null) => {
-    if (!uci || uci.length < 4) return null;
+  // Opened from the dashboard: load that saved game into the PGN box
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('game');
+    if (!id) return;
+    fetch(`/api/games?id=${encodeURIComponent(id)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => data?.game && setPgn(data.game.pgn))
+      .catch(() => undefined);
+  }, [setPgn]);
 
-    try {
-      const chess = new Chess(fen);
-      const from = uci.slice(0, 2);
-      const to = uci.slice(2, 4);
-      const promotion = uci.slice(4, 5) || undefined;
-      const move = chess.move({ from, to, promotion });
-      if (!move) return null;
-
-      return {
-        uci: `${from}${to}${promotion ?? ''}`,
-        san: move.san,
-      };
-    } catch {
-      return null;
-    }
-  };
+  const lastLiveMove = liveMoves[currentMoveIndex];
 
   // Dynamic moves helper based on gameMode
   const moves = useMemo(() => {
@@ -108,17 +100,14 @@ export default function AnalysisPage() {
     }
   }, [gameMode, liveCurrentFen]);
 
-  const isNextDisabled = () => {
-    if (gameMode === 'play') {
-      if (liveMoves.length === 0) return true;
-      const isLatestMove = currentMoveIndex >= liveMoves.length - 1;
-      if (isLatestMove) {
-        return !isOpponentTurn || isLiveGameOver;
-      }
-      return false;
-    }
-    return moves.length === 0 || currentMoveIndex >= moves.length - 1;
-  };
+  const isBotThinking = liveIsAnalyzingMove && isOpponentTurn;
+  // The opponent may only move from the latest position
+  const botCanMove =
+    gameMode === 'play' &&
+    currentMoveIndex === liveMoves.length - 1 &&
+    isOpponentTurn &&
+    !isLiveGameOver;
+  const navLocked = gameMode === 'play' && liveIsAnalyzingMove;
 
   // Ref and Effect to auto-scroll AI Coach commentary to the bottom
   const coachFeedbackEndRef = useRef<HTMLDivElement>(null);
@@ -129,298 +118,43 @@ export default function AnalysisPage() {
     }
   }, [liveCoachFeedback, liveMovesLength, activeTab]);
 
-  // Navigate board moves
-  const goToPrev = () => {
-    if (currentMoveIndex > 0) {
-      const prevIdx = currentMoveIndex - 1;
-      setCurrentMoveIndex(prevIdx);
-      if (gameMode === 'play') {
-        setLiveCurrentFen(liveMoves[prevIdx].fen);
-      }
-    } else if (currentMoveIndex === 0) {
-      setCurrentMoveIndex(-1);
-      if (gameMode === 'play') {
-        setLiveCurrentFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
-      }
+  // Navigate board moves. Index -1 is the starting position.
+  const goTo = (index: number) => {
+    setCurrentMoveIndex(index);
+    if (gameMode === 'play') {
+      setLiveCurrentFen(index < 0 ? START_FEN : liveMoves[index].fen);
     }
   };
-
+  const goToPrev = () => currentMoveIndex >= 0 && goTo(currentMoveIndex - 1);
   const goToNext = () => {
-    if (gameMode === 'play') {
-      const isLatestMove = currentMoveIndex === liveMoves.length - 1;
-      if (isLatestMove && isOpponentTurn && !isLiveGameOver) {
-        triggerBotMove();
-        return;
-      }
-    }
-
-    if (moves.length === 0) return;
-    if (currentMoveIndex < moves.length - 1) {
-      const nextIdx = currentMoveIndex + 1;
-      setCurrentMoveIndex(nextIdx);
-      if (gameMode === 'play') {
-        setLiveCurrentFen(liveMoves[nextIdx].fen);
-      }
-    }
+    if (botCanMove) playBotMove();
+    else if (currentMoveIndex < moves.length - 1) goTo(currentMoveIndex + 1);
   };
+  const goToStart = () => goTo(-1);
+  const goToEnd = () => moves.length > 0 && goTo(moves.length - 1);
 
-  const goToStart = () => {
-    setCurrentMoveIndex(-1);
-    if (gameMode === 'play') {
-      setLiveCurrentFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
-    }
-  };
-
-  const goToEnd = () => {
-    if (moves.length === 0) return;
-    const endIdx = moves.length - 1;
-    setCurrentMoveIndex(endIdx);
-    if (gameMode === 'play') {
-      setLiveCurrentFen(liveMoves[endIdx].fen);
-    }
+  const startGame = () => {
+    resetLiveGame();
+    setLiveGameStarted(true);
+    setGameMode('play');
+    setLiveCoachFeedback(WELCOME);
   };
 
   const handleTabChange = (tabId: ActiveTab) => {
     setActiveTab(tabId);
-    if (tabId === 'play') {
+    // Only Upload and Play switch modes; Moves, Mistakes and Coach follow the current one
+    if (tabId === 'play' && gameMode !== 'play') {
       setGameMode('play');
-      // If live play game has not started, initialize it
-      if (!liveGameStarted && liveMoves.length === 0) {
-        setLiveCurrentFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
-        setLiveCoachFeedback("Welcome to Play vs Coach mode! Make your first move as White by dragging a piece. I will analyze your move and reply immediately.");
-      }
-    } else {
+      goToLatestLive();
+    } else if (tabId === 'input' && gameMode !== 'review') {
       setGameMode('review');
+      setCurrentMoveIndex(-1);
     }
   };
 
-  // Stream Coach Feedback using /api/coach Server-Sent Events (SSE)
-  const streamLiveCoachFeedback = async (move: ChessMove): Promise<string> => {
-    try {
-      const isWhite = move.color === 'w';
-      const moveStr = `${move.moveNumber}. ${isWhite ? move.san : '... ' + move.san}`;
-      
-      let message = '';
-      if (move.mistakeType === 'best' || move.mistakeType === 'good' || move.mistakeType === 'brilliant') {
-        message = `In this position, the ${isWhite ? 'player' : 'computer opponent'} played ${moveStr}. Move classification: "${move.mistakeType}". Evaluation: ${formatEval(move.evalAfter)}. Explain why this is good in 1-2 short, simple sentences.`;
-      } else {
-        message = `In this position, the ${isWhite ? 'player' : 'computer opponent'} played ${moveStr}. Move classification: "${move.mistakeType}" (evaluation swing: ${Math.abs(move.evalSwing / 100).toFixed(1)} pawns). Best move: ${move.bestMoveSan}. Explain why this is a mistake and the threat in 1-2 short, simple sentences.`;
-      }
-
-      const currentMoveContext = `Move ${move.moveNumber}: ${move.color === 'w' ? 'White' : 'Black'} played ${move.san}. Mistake classification: ${move.mistakeType}. Evaluation swing: ${move.evalSwing} centipawns.`;
-
-      const response = await fetch('/api/coach', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            message,
-            playerRating: coachRating,
-            currentFen: move.fen,
-            currentMoveContext,
-            sessionHistory: [],
-        }),
-      });
-
-      if (!response.ok) throw new Error('SSE failed');
-
-      const reader = response.body?.getReader();
-      const decoder = new TextDecoder();
-      if (!reader) return '';
-
-      let accumulated = '';
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        const chunk = decoder.decode(value);
-        const lines = chunk.split('\n');
-
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            const data = line.slice(6);
-            if (data === '[DONE]') continue;
-            try {
-              const parsed = JSON.parse(data);
-              const delta = parsed.choices?.[0]?.delta?.content ?? '';
-              accumulated += delta;
-              setLiveCoachFeedback(accumulated);
-            } catch {}
-          }
-        }
-      }
-      return accumulated;
-    } catch (err) {
-      console.error('Streaming feedback error:', err);
-      const fallback = `Move ${move.san} was played. Classification: ${move.mistakeType}. Best move: ${move.bestMoveSan}.`;
-      setLiveCoachFeedback(fallback);
-      return fallback;
-    }
-  };
-
-  // Orchestrate user move + analysis
-  const handleLiveMove = async (san: string, fen: string) => {
-    // Player played move
-    const currentPositions = [
-      ...liveMoves.map((m) => ({ fen: m.fen, san: m.san })),
-      { fen, san },
-    ];
-
-    setLiveIsAnalyzingMove(true);
-    setLiveClassification(null);
-    setLiveSuggestedMove(null);
-    setLiveSuggestedMoveSan(null);
-    setLiveCoachFeedback('');
-
-    try {
-      // 1. Analyze player's move
-      const response = await fetch('/api/analyze', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            positions: currentPositions,
-            playerRating: coachRating,
-          }),
-        });
-
-      if (!response.ok) throw new Error('Analysis failed');
-      const result = await response.json();
-      
-      const enrichedMoves: ChessMove[] = result.moves;
-      setLiveMoves(enrichedMoves);
-
-      const playerMove = enrichedMoves[enrichedMoves.length - 1];
-      if (playerMove) {
-        setCurrentMoveIndex(enrichedMoves.length - 1);
-        setLiveClassification(playerMove.mistakeType);
-        const playerSuggestion = resolveLegalSuggestion(liveCurrentFen, playerMove.bestMove);
-        setLiveSuggestedMove(playerSuggestion?.uci ?? null);
-        setLiveSuggestedMoveSan(playerSuggestion?.san ?? null);
-
-        // Stream Coach commentary
-        const feedback = await streamLiveCoachFeedback(playerMove);
-        
-        // Save the explanation to the move so the Mistakes/Moves tab can render it
-        const finalPlayerMoves = enrichedMoves.map((m, idx) =>
-          idx === enrichedMoves.length - 1 ? { ...m, aiExplanation: feedback } : m
-        );
-        setLiveMoves(finalPlayerMoves);
-      }
-    } catch (err) {
-      console.error('Error during player move analysis:', err);
-    } finally {
-      setLiveIsAnalyzingMove(false);
-    }
-  };
-
-  // Trigger Bot's move + analysis on demand
-  const triggerBotMove = async () => {
-    if (isBotThinking || liveIsAnalyzingMove) return;
-
-    setIsBotThinking(true);
-    setLiveIsAnalyzingMove(true);
-    setLiveClassification(null);
-    setLiveSuggestedMove(null);
-    setLiveSuggestedMoveSan(null);
-    setLiveCoachFeedback('');
-
-    try {
-      const chess = new Chess(liveCurrentFen);
-      if (chess.isGameOver()) {
-        setIsBotThinking(false);
-        setLiveIsAnalyzingMove(false);
-        return;
-      }
-
-      // Get the suggested best move from the last player move
-      const lastPlayerMove = liveMoves[liveMoves.length - 1];
-      const suggestedUci = lastPlayerMove?.bestMove;
-
-      let botMoveSan = '';
-      let botMoveFen = '';
-
-      if (suggestedUci && suggestedUci.length >= 4) {
-        try {
-          const tempChess = new Chess(liveCurrentFen);
-          const from = suggestedUci.slice(0, 2);
-          const to = suggestedUci.slice(2, 4);
-          const promotion = suggestedUci.slice(4, 5) || undefined;
-          const move = tempChess.move({ from, to, promotion });
-          if (move) {
-            botMoveSan = move.san;
-            botMoveFen = tempChess.fen();
-          }
-        } catch {
-          // suggested move invalid or failed
-        }
-      }
-
-      // Fallback to random legal move
-      if (!botMoveSan) {
-        const tempChess = new Chess(liveCurrentFen);
-        const legalMoves = tempChess.moves({ verbose: true });
-        if (legalMoves.length > 0) {
-          const priorityMoves = legalMoves.filter(
-            (m) => m.captured || m.san.includes('+') || m.san.includes('#')
-          );
-          const movesToChooseFrom = priorityMoves.length > 0 ? priorityMoves : legalMoves;
-          const randomMove = movesToChooseFrom[Math.floor(Math.random() * movesToChooseFrom.length)];
-          const move = tempChess.move(randomMove.san);
-          if (move) {
-            botMoveSan = move.san;
-            botMoveFen = tempChess.fen();
-          }
-        }
-      }
-
-      if (botMoveSan && botMoveFen) {
-        // Apply bot move on board FEN
-        setLiveCurrentFen(botMoveFen);
-
-        // Analyze bot move
-        const botPositions = [
-          ...liveMoves.map((m) => ({ fen: m.fen, san: m.san })),
-          { fen: botMoveFen, san: botMoveSan },
-        ];
-
-        const botAnalyzeResponse = await fetch('/api/analyze', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            positions: botPositions,
-            playerRating: coachRating,
-          }),
-        });
-
-        if (!botAnalyzeResponse.ok) throw new Error('Bot analysis failed');
-        const botResult = await botAnalyzeResponse.json();
-
-        const enrichedBotMoves: ChessMove[] = botResult.moves;
-        setLiveMoves(enrichedBotMoves);
-
-        const botMove = enrichedBotMoves[enrichedBotMoves.length - 1];
-        if (botMove) {
-          setCurrentMoveIndex(enrichedBotMoves.length - 1);
-          setLiveClassification(botMove.mistakeType);
-          const botSuggestion = resolveLegalSuggestion(botMoveFen, botMove.bestMove);
-          setLiveSuggestedMove(botSuggestion?.uci ?? null);
-          setLiveSuggestedMoveSan(botSuggestion?.san ?? null);
-
-          // Stream Coach commentary for bot move
-          const feedback = await streamLiveCoachFeedback(botMove);
-
-          setLiveMoves(
-            enrichedBotMoves.map((m, idx) =>
-              idx === enrichedBotMoves.length - 1 ? { ...m, aiExplanation: feedback } : m
-            )
-          );
-        }
-      }
-    } catch (err) {
-      console.error('Error in bot move execution:', err);
-    } finally {
-      setIsBotThinking(false);
-      setLiveIsAnalyzingMove(false);
-    }
+  const goToLatestLive = () => {
+    setCurrentMoveIndex(liveMoves.length - 1);
+    setLiveCurrentFen(liveMoves[liveMoves.length - 1]?.fen ?? START_FEN);
   };
 
   const tabs: { id: ActiveTab; label: string; icon: ComponentType<{ className?: string }>; count?: number }[] = [
@@ -466,9 +200,7 @@ export default function AnalysisPage() {
             <button
               onClick={() => {
                 if (gameMode === 'play') {
-                  resetLiveGame();
-                  setLiveCurrentFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
-                  setLiveCoachFeedback("Welcome to Play vs Coach mode! Make your first move as White by dragging a piece. I will analyze your move and reply immediately.");
+                  startGame();
                 } else {
                   reset();
                 }
@@ -495,7 +227,7 @@ export default function AnalysisPage() {
                 </div>
               )}
               <div className="flex-1 flex justify-center lg:justify-start">
-                <ChessBoardComponent onLiveMove={handleLiveMove} showSuggestions={showSuggestions} />
+                <ChessBoardComponent onLiveMove={playTurn} showSuggestions={showSuggestions} />
               </div>
             </div>
 
@@ -505,7 +237,7 @@ export default function AnalysisPage() {
                 <button
                   onClick={goToStart}
                   className="p-2.5 rounded-lg bg-[rgba(15,15,26,0.8)] border border-[rgba(148,163,184,0.08)] text-[#94a3b8] hover:text-white hover:border-[rgba(148,163,184,0.2)] transition-all disabled:opacity-40"
-                  disabled={currentMoveIndex < 0}
+                  disabled={navLocked || currentMoveIndex < 0}
                   title="Go to start"
                 >
                   <SkipBack className="w-4 h-4" />
@@ -513,7 +245,7 @@ export default function AnalysisPage() {
                 <button
                   onClick={goToPrev}
                   className="p-2.5 rounded-lg bg-[rgba(15,15,26,0.8)] border border-[rgba(148,163,184,0.08)] text-[#94a3b8] hover:text-white hover:border-[rgba(148,163,184,0.2)] transition-all disabled:opacity-40"
-                  disabled={currentMoveIndex < 0}
+                  disabled={navLocked || currentMoveIndex < 0}
                   title="Previous move"
                 >
                   <ChevronLeft className="w-4 h-4" />
@@ -535,7 +267,7 @@ export default function AnalysisPage() {
                 <button
                   onClick={goToNext}
                   className="p-2.5 rounded-lg bg-[rgba(15,15,26,0.8)] border border-[rgba(148,163,184,0.08)] text-[#94a3b8] hover:text-white hover:border-[rgba(148,163,184,0.2)] transition-all disabled:opacity-40"
-                  disabled={isNextDisabled()}
+                  disabled={navLocked || (!botCanMove && currentMoveIndex >= moves.length - 1)}
                   title="Next move"
                 >
                   <ChevronRight className="w-4 h-4" />
@@ -543,7 +275,7 @@ export default function AnalysisPage() {
                 <button
                   onClick={goToEnd}
                   className="p-2.5 rounded-lg bg-[rgba(15,15,26,0.8)] border border-[rgba(148,163,184,0.08)] text-[#94a3b8] hover:text-white hover:border-[rgba(148,163,184,0.2)] transition-all disabled:opacity-40"
-                  disabled={moves.length === 0 || currentMoveIndex >= moves.length - 1}
+                  disabled={navLocked || currentMoveIndex >= moves.length - 1}
                   title="Go to end"
                 >
                   <SkipForward className="w-4 h-4" />
@@ -560,7 +292,13 @@ export default function AnalysisPage() {
                     {liveIsAnalyzingMove ? 'AI Coach is analyzing move...' : 'Analyzing your game...'}
                   </p>
                   <p className="text-xs text-[#475569]">
-                    {liveIsAnalyzingMove ? 'Evaluating position + streaming feedback' : 'Running Stockfish + AI explanations'}
+                    {liveIsAnalyzingMove
+                      ? 'Evaluating position + streaming feedback'
+                      : !analysisProgress
+                      ? 'Starting Stockfish...'
+                      : analysisProgress.done < analysisProgress.total
+                      ? `Stockfish: move ${analysisProgress.done} of ${analysisProgress.total}`
+                      : 'Writing explanations...'}
                   </p>
                 </div>
               </div>
@@ -636,6 +374,9 @@ export default function AnalysisPage() {
                   {activeTab === 'input' && (
                     <div className="p-5">
                       <PGNInput />
+                      {analysisError && (
+                        <p role="alert" className="mt-3 text-xs text-[#ef4444]">{analysisError}</p>
+                      )}
                     </div>
                   )}
 
@@ -694,13 +435,7 @@ export default function AnalysisPage() {
                           </div>
 
                           <button
-                            onClick={() => {
-                              resetLiveGame();
-                              setLiveGameStarted(true);
-                              setGameMode('play');
-                              setLiveCurrentFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
-                              setLiveCoachFeedback("Welcome to Play vs Coach mode! Make your first move as White by dragging a piece. I will analyze your move and reply immediately.");
-                            }}
+                            onClick={startGame}
                             className="flex items-center justify-center gap-2 py-3 px-6 bg-gradient-to-r from-[#7c3aed] to-[#6d28d9] text-white font-semibold rounded-xl shadow-[0_4px_16px_rgba(124,58,237,0.3)] hover:shadow-[0_6px_24px_rgba(124,58,237,0.4)] hover:-translate-y-0.5 transition-all text-sm max-w-[240px] mx-auto w-full"
                           >
                             <Play className="w-4 h-4 fill-white" />
@@ -727,11 +462,11 @@ export default function AnalysisPage() {
                                 <div className="flex items-center gap-2 flex-wrap">
                                   <span className="text-xs text-[#06b6d4] font-semibold">Opponent&apos;s turn:</span>
                                   <button
-                                    onClick={triggerBotMove}
+                                    onClick={playBotMove}
                                     className="flex items-center gap-1.5 py-1 px-2.5 bg-gradient-to-r from-[#06b6d4] to-[#0891b2] hover:from-[#0891b2] hover:to-[#06b6d4] text-white font-bold rounded shadow transition-all text-[10px]"
                                   >
                                     <Play className="w-2.5 h-2.5 fill-white" />
-                                    Play Bot Move (or click Next)
+                                    Retry bot move
                                   </button>
                                 </div>
                               ) : (
@@ -747,38 +482,24 @@ export default function AnalysisPage() {
                           </div>
 
                           {/* Last Move Quality & Suggestion */}
-                          {liveClassification && (
+                          {lastLiveMove && (
                             <div className="p-4 rounded-xl border bg-[rgba(15,15,26,0.4)] border-[rgba(148,163,184,0.06)] space-y-3">
                               <div className="flex items-center justify-between flex-wrap gap-2">
                                 <div className="flex items-center gap-1.5">
-                                  <span className="text-xs text-[#94a3b8]">Last Move:</span>
+                                  <span className="text-xs text-[#94a3b8]">Move:</span>
                                   <code className="text-xs font-mono font-bold text-[#f1f5f9] px-1.5 py-0.5 rounded bg-[rgba(255,255,255,0.06)]">
-                                    {liveMoves[liveMoves.length - 1]?.san}
+                                    {lastLiveMove.san}
                                   </code>
                                 </div>
-                                <span
-                                  className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase tracking-wider border ${
-                                    liveClassification === 'blunder'
-                                      ? 'bg-[rgba(239,68,68,0.08)] text-[#ef4444] border-[rgba(239,68,68,0.2)]'
-                                      : liveClassification === 'mistake'
-                                      ? 'bg-[rgba(249,115,22,0.08)] text-[#f97316] border-[rgba(249,115,22,0.2)]'
-                                      : liveClassification === 'inaccuracy'
-                                      ? 'bg-[rgba(234,179,8,0.08)] text-[#eab308] border-[rgba(234,179,8,0.2)]'
-                                      : liveClassification === 'good'
-                                      ? 'bg-[rgba(34,197,94,0.08)] text-[#22c55e] border-[rgba(34,197,94,0.2)]'
-                                      : liveClassification === 'brilliant'
-                                      ? 'bg-[rgba(6,182,212,0.08)] text-[#06b6d4] border-[rgba(6,182,212,0.2)]'
-                                      : 'bg-[rgba(99,102,241,0.08)] text-[#6366f1] border-[rgba(99,102,241,0.2)]'
-                                  }`}
-                                >
-                                  {liveClassification}
+                                <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#94a3b8]">
+                                  {lastLiveMove.mistakeType}
                                 </span>
                               </div>
 
-                              {showSuggestions && liveSuggestedMoveSan && (
+                              {showSuggestions && lastLiveMove.mistakeType !== 'best' && lastLiveMove.bestMoveSan && (
                                 <div className="flex items-center gap-1.5 text-xs text-[#22c55e] bg-[rgba(34,197,94,0.05)] border border-[rgba(34,197,94,0.1)] rounded-lg px-2.5 py-1.5 font-medium">
                                   <Sparkles className="w-3.5 h-3.5" />
-                                  <span>Suggested move in this position was <strong>{liveSuggestedMoveSan}</strong></span>
+                                  <span>Stockfish preferred <strong>{lastLiveMove.bestMoveSan}</strong></span>
                                 </div>
                               )}
                             </div>
@@ -828,7 +549,7 @@ export default function AnalysisPage() {
                               )}
 
                               {/* Currently streaming review */}
-                              {liveIsAnalyzingMove && liveCoachFeedback && !liveMoves[liveMoves.length - 1]?.aiExplanation && (
+                              {liveIsAnalyzingMove && liveCoachFeedback && (
                                 <div className="border-t border-[rgba(148,163,184,0.05)] pt-3">
                                   <div className="flex items-center justify-between mb-1.5">
                                     <span className="text-[10px] font-mono text-[#a855f7] font-bold animate-pulse">
@@ -873,12 +594,7 @@ export default function AnalysisPage() {
                             </div>
 
                             <button
-                              onClick={() => {
-                                resetLiveGame();
-                                setLiveGameStarted(true);
-                                setLiveCurrentFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
-                                setLiveCoachFeedback("Welcome to Play vs Coach mode! Make your first move as White by dragging a piece. I will analyze your move and reply immediately.");
-                              }}
+                              onClick={startGame}
                               className="px-3.5 py-1.5 text-xs text-[#ef4444] border border-[rgba(239,68,68,0.15)] rounded-lg hover:bg-[rgba(239,68,68,0.06)] transition-all font-semibold"
                             >
                               Restart Game

@@ -5,7 +5,9 @@
 import { Chess } from 'chess.js';
 
 export interface ParsedPosition {
+  fenBefore: string;
   fen: string;
+  uci: string;
   san: string;
   color: 'w' | 'b';
   moveNumber: number;
@@ -37,36 +39,20 @@ export function parsePgn(pgn: string): PgnParseResult {
     };
   }
 
-  // Replay from the start to collect all positions
   const history = chess.history({ verbose: true });
-
   if (history.length === 0) {
-    return {
-      positions: [],
-      pgn,
-      isValid: false,
-      error: 'No moves found in PGN.',
-    };
+    return { positions: [], pgn, isValid: false, error: 'No moves found in PGN.' };
   }
 
-  // Reconstruct positions by replaying moves
-  const replayChess = new Chess();
-  const positions: ParsedPosition[] = [];
-  let moveCount = 1;
-  let colorIndex = 0;
-
-  for (const move of history) {
-    replayChess.move(move.san);
-    const color = colorIndex % 2 === 0 ? 'w' : 'b';
-    positions.push({
-      fen: replayChess.fen(),
-      san: move.san,
-      color: color as 'w' | 'b',
-      moveNumber: color === 'w' ? moveCount : moveCount,
-    });
-    if (color === 'b') moveCount++;
-    colorIndex++;
-  }
+  // chess.js records the position around each move, including custom [FEN] starts
+  const positions: ParsedPosition[] = history.map((move) => ({
+    fenBefore: move.before,
+    fen: move.after,
+    uci: move.lan,
+    san: move.san,
+    color: move.color,
+    moveNumber: Number(move.before.split(' ')[5]),
+  }));
 
   return {
     positions,

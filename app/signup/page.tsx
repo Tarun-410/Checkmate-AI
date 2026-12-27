@@ -9,7 +9,7 @@ import { createClient } from '@/lib/supabase/client';
 
 const perks = [
   'Full game analysis with Stockfish',
-  'GPT-4 coaching explanations',
+  'AI coaching explanations',
   'Progress tracking & analytics',
   'Chat with your AI coach',
 ];

@@ -65,6 +65,7 @@ export function MoveList() {
   }
 
   const handleMoveClick = (index: number) => {
+    if (gameMode === 'play' && useAnalysisStore.getState().liveIsAnalyzingMove) return;
     setCurrentMoveIndex(index);
     if (gameMode === 'play') {
       const move = liveMoves[index];
@@ -74,7 +75,7 @@ export function MoveList() {
       return;
     }
     // If this move has a mistake, highlight it
-    const mistake = analysisResult?.mistakes.find((m) => m.moveNumber === moves[index]?.moveNumber);
+    const mistake = analysisResult?.mistakes.find((m) => m.ply === index);
     if (mistake) {
       setSelectedMistake(mistake);
     } else {
