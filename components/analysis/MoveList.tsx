@@ -1,26 +1,13 @@
 'use client';
 
-import { useRef, useEffect } from 'react';
+import { useRef, useEffect, forwardRef } from 'react';
 import { useAnalysisStore } from '@/store/analysis-store';
 import type { MistakeType } from '@/types';
-
-const MISTAKE_SYMBOLS: Record<MistakeType, string> = {
-  blunder: '??',
-  mistake: '?',
-  inaccuracy: '?!',
-  good: '!',
-  brilliant: '!!',
-  best: '',
-};
-
-const MISTAKE_COLORS: Record<MistakeType, string> = {
-  blunder: '#ef4444',
-  mistake: '#f97316',
-  inaccuracy: '#eab308',
-  good: '#22c55e',
-  brilliant: '#06b6d4',
-  best: '#94a3b8',
-};
+import {
+  MoveRatingBadge,
+  RATING_META,
+  formatMoveRatingText,
+} from '@/components/analysis/MoveRatingBadge';
 
 export function MoveList() {
   const {
@@ -32,13 +19,28 @@ export function MoveList() {
     liveMoves,
   } = useAnalysisStore();
   const activeRef = useRef<HTMLDivElement>(null);
+  const listContainerRef = useRef<HTMLDivElement>(null);
 
-  // Auto-scroll to active move
+  // Scroll only the move list's own container (never scroll the page)
   useEffect(() => {
-    activeRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    const container = listContainerRef.current;
+    const active = activeRef.current;
+    if (!container || !active) return;
+    const containerRect = container.getBoundingClientRect();
+    const activeRect = active.getBoundingClientRect();
+    if (activeRect.top < containerRect.top) {
+      container.scrollTop -= containerRect.top - activeRect.top;
+    } else if (activeRect.bottom > containerRect.bottom) {
+      container.scrollTop += activeRect.bottom - containerRect.bottom;
+    }
   }, [currentMoveIndex]);
 
-  const moves = gameMode === 'play' ? liveMoves : analysisResult?.moves ?? [];
+  const isPlayMode = gameMode === 'play';
+  const moves = isPlayMode ? liveMoves : analysisResult?.moves ?? [];
+  const activeReviewMove =
+    !isPlayMode && analysisResult && currentMoveIndex >= 0
+      ? analysisResult.moves[currentMoveIndex]
+      : null;
 
   if (moves.length === 0) {
     return (
@@ -65,9 +67,9 @@ export function MoveList() {
   }
 
   const handleMoveClick = (index: number) => {
-    if (gameMode === 'play' && useAnalysisStore.getState().liveIsAnalyzingMove) return;
+    if (isPlayMode && useAnalysisStore.getState().liveBotThinking) return;
     setCurrentMoveIndex(index);
-    if (gameMode === 'play') {
+    if (isPlayMode) {
       const move = liveMoves[index];
       if (move) {
         useAnalysisStore.setState({ liveCurrentFen: move.fen });
@@ -84,45 +86,64 @@ export function MoveList() {
   };
 
   return (
-    <div className="overflow-y-auto max-h-[320px] pr-1">
-      <div className="space-y-0.5">
-        {movePairs.map(({ moveNum, white, black }) => (
-          <div
-            key={moveNum}
-            className="flex items-center gap-1 rounded-lg px-1 py-0.5 hover:bg-[rgba(148,163,184,0.04)] transition-colors"
-          >
-            {/* Move number */}
-            <span className="text-[12px] text-[#475569] w-7 flex-shrink-0 font-mono font-medium">
-              {moveNum}.
-            </span>
+    <div className="space-y-2.5">
+      {activeReviewMove && (
+        <div
+          className="flex items-center gap-2 px-3 py-2 rounded-lg border text-xs"
+          style={{
+            backgroundColor: RATING_META[activeReviewMove.mistakeType].pillBg,
+            borderColor: RATING_META[activeReviewMove.mistakeType].pillBorder,
+          }}
+        >
+          <MoveRatingBadge rating={activeReviewMove.mistakeType} size="inline" />
+          <span className="text-[#f1f5f9] font-medium">
+            {formatMoveRatingText(activeReviewMove)}
+          </span>
+        </div>
+      )}
 
-            {/* White move */}
-            {white !== undefined ? (
-              <MoveChip
-                index={white}
-                move={moves[white]}
-                isActive={currentMoveIndex === white}
-                onClick={() => handleMoveClick(white)}
-                ref={currentMoveIndex === white ? activeRef : undefined}
-              />
-            ) : (
-              <div className="w-20" />
-            )}
+      <div ref={listContainerRef} className="overflow-y-auto max-h-[320px] pr-1">
+        <div className="space-y-0.5">
+          {movePairs.map(({ moveNum, white, black }) => (
+            <div
+              key={moveNum}
+              className="flex items-center gap-1 rounded-lg px-1 py-0.5 hover:bg-[rgba(148,163,184,0.04)] transition-colors"
+            >
+              {/* Move number */}
+              <span className="text-[12px] text-[#475569] w-7 flex-shrink-0 font-mono font-medium">
+                {moveNum}.
+              </span>
 
-            {/* Black move */}
-            {black !== undefined ? (
-              <MoveChip
-                index={black}
-                move={moves[black]}
-                isActive={currentMoveIndex === black}
-                onClick={() => handleMoveClick(black)}
-                ref={currentMoveIndex === black ? activeRef : undefined}
-              />
-            ) : (
-              <div className="w-20" />
-            )}
-          </div>
-        ))}
+              {/* White move */}
+              {white !== undefined ? (
+                <MoveChip
+                  index={white}
+                  move={moves[white]}
+                  isPlayMode={isPlayMode}
+                  isActive={currentMoveIndex === white}
+                  onClick={() => handleMoveClick(white)}
+                  ref={currentMoveIndex === white ? activeRef : undefined}
+                />
+              ) : (
+                <div className="w-20" />
+              )}
+
+              {/* Black move */}
+              {black !== undefined ? (
+                <MoveChip
+                  index={black}
+                  move={moves[black]}
+                  isPlayMode={isPlayMode}
+                  isActive={currentMoveIndex === black}
+                  onClick={() => handleMoveClick(black)}
+                  ref={currentMoveIndex === black ? activeRef : undefined}
+                />
+              ) : (
+                <div className="w-20" />
+              )}
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -131,38 +152,42 @@ export function MoveList() {
 interface MoveChipProps {
   index: number;
   move: {
-    mistakeType: MistakeType;
+    mistakeType?: MistakeType;
+    bestMoveSan?: string;
     san: string;
     moveNumber: number;
     color: 'w' | 'b';
   };
+  isPlayMode: boolean;
   isActive: boolean;
   onClick: () => void;
 }
 
-import { forwardRef } from 'react';
-
 const MoveChip = forwardRef<HTMLDivElement, Omit<MoveChipProps, 'ref'>>(
-  ({ move, isActive, onClick }, ref) => {
-    const type: MistakeType = move.mistakeType;
-    const symbol = MISTAKE_SYMBOLS[type];
-    const color = MISTAKE_COLORS[type];
-    const isMistake = type === 'blunder' || type === 'mistake' || type === 'inaccuracy';
+  ({ move, isPlayMode, isActive, onClick }, ref) => {
+    const type = !isPlayMode ? move.mistakeType : undefined;
+    const meta = type ? RATING_META[type] : undefined;
 
     return (
       <div
         ref={ref}
         onClick={onClick}
-        className={`move-item flex-1 max-w-[90px] cursor-pointer select-none relative ${
+        className={`move-item flex-1 max-w-[120px] cursor-pointer select-none relative gap-1.5 ${
           isActive ? 'active' : ''
-        } ${isMistake ? type : ''}`}
-        style={isMistake ? { color } : undefined}
-        title={isMistake ? `${type} — click to review` : move.san}
+        }`}
+        style={meta ? { color: meta.color } : undefined}
+        title={
+          type
+            ? formatMoveRatingText({
+                san: move.san,
+                mistakeType: type,
+                bestMoveSan: move.bestMoveSan,
+              })
+            : move.san
+        }
       >
         <span className="font-mono text-[13px]">{move.san}</span>
-        {symbol && (
-          <span className="ml-0.5 text-[11px] font-black opacity-90">{symbol}</span>
-        )}
+        {type && <MoveRatingBadge rating={type} size="inline" />}
       </div>
     );
   }

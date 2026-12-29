@@ -1,12 +1,33 @@
 'use client';
 
-import { useState, useMemo, useCallback, useEffect } from 'react';
+import {
+  useState,
+  useMemo,
+  useCallback,
+  useEffect,
+  createContext,
+  useContext,
+  forwardRef,
+} from 'react';
 import { Chessboard } from 'react-chessboard';
-import type { PromotionPieceOption } from 'react-chessboard/dist/chessboard/types';
-import { Chess } from 'chess.js';
-import { useAnalysisStore } from '@/store/analysis-store';
-import type { Square } from 'chess.js';
+import type {
+  CustomSquareProps,
+  CustomSquareRenderer,
+  PromotionPieceOption,
+} from 'react-chessboard/dist/chessboard/types';
+import { Chess, type Color, type Square } from 'chess.js';
+import { getEffectiveBoardOrientation, useAnalysisStore } from '@/store/analysis-store';
+import type { MistakeType } from '@/types';
 import { uciToMove } from '@/lib/chess/analyze';
+import { extractPgnMetadata } from '@/lib/chess/pgn-parser';
+import { computeMaterialSummary } from '@/lib/chess/material';
+import { CapturedPiecesBar } from '@/components/analysis/CapturedPiecesBar';
+import {
+  CheckStatusBadge,
+  MoveRatingBadge,
+  RATING_META,
+  type CheckBadgeKind,
+} from '@/components/analysis/MoveRatingBadge';
 
 // Custom board colors for dark chess theme
 const BOARD_COLORS = {
@@ -14,16 +35,8 @@ const BOARD_COLORS = {
   darkSquareStyle: { backgroundColor: '#8796b0' },
 };
 
-// Mistake type → highlight color mapping
-const MISTAKE_HIGHLIGHT_COLORS: Record<string, string> = {
-  blunder: 'rgba(239, 68, 68, 0.45)',
-  mistake: 'rgba(249, 115, 22, 0.4)',
-  inaccuracy: 'rgba(234, 179, 8, 0.4)',
-  good: 'rgba(34, 197, 94, 0.35)',
-  brilliant: 'rgba(6, 182, 212, 0.4)',
-};
-
 const LAST_MOVE_HIGHLIGHT_STYLE = { backgroundColor: 'rgba(255, 255, 51, 0.5)' };
+const CHECK_SQUARE_TINT_STYLE = { backgroundColor: 'rgba(239, 68, 68, 0.55)' };
 const SELECTED_SQUARE_STYLE = { backgroundColor: 'rgba(250, 204, 21, 0.45)' };
 const EMPTY_MOVE_HINT_STYLE = {
   backgroundImage:
@@ -35,20 +48,60 @@ const CAPTURE_MOVE_HINT_STYLE = {
     'radial-gradient(circle closest-side, transparent 78%, rgba(15, 23, 42, 0.32) 80%, rgba(15, 23, 42, 0.32) 94%, transparent 96%)',
 };
 
+type SquareBadgeInfo =
+  | { kind: 'check'; badge: CheckBadgeKind }
+  | { kind: 'rating'; rating: MistakeType };
+
+const SquareBadgeContext = createContext<Partial<Record<Square, SquareBadgeInfo>>>({});
+
+const CustomSquare = forwardRef<HTMLDivElement, CustomSquareProps>(
+  ({ children, square, style }, ref) => {
+    const badges = useContext(SquareBadgeContext);
+    const badge = badges[square];
+
+    return (
+      <div ref={ref} style={{ ...style, position: 'relative' }}>
+        {children}
+        {badge && (
+          <div
+            style={{
+              position: 'absolute',
+              top: '2px',
+              right: '2px',
+              zIndex: 20,
+              pointerEvents: 'none',
+            }}
+          >
+            {badge.kind === 'check' ? (
+              <CheckStatusBadge kind={badge.badge} />
+            ) : (
+              <MoveRatingBadge rating={badge.rating} size="board" />
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+);
+CustomSquare.displayName = 'CustomSquare';
+
 function getPlayableChess(): Chess | null {
   const state = useAnalysisStore.getState();
   if (
     state.gameMode !== 'play' ||
     !state.liveGameStarted ||
-    state.liveIsAnalyzingMove ||
+    state.liveBotThinking ||
+    state.liveGameResult ||
     state.currentMoveIndex !== state.liveMoves.length - 1
   ) {
     return null;
   }
 
   try {
+    if (state.liveChess.isGameOver()) return null;
     const chess = new Chess(state.liveCurrentFen);
-    if (chess.isGameOver() || chess.turn() !== 'w') return null;
+    if (chess.isGameOver()) return null;
+    if (state.playOpponent === 'coach' && chess.turn() !== state.playerColor) return null;
     return chess;
   } catch {
     return null;
@@ -65,13 +118,27 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
     analysisResult,
     currentMoveIndex,
     gameMode,
+    playOpponent,
+    playerColor,
+    boardFlipped,
     liveCurrentFen,
     liveMoves,
+    liveChess,
     liveGameStarted,
-    liveIsAnalyzingMove,
+    liveBotThinking,
     livePendingMove,
+    liveGameResult,
     liveGameId,
+    pgn,
   } = useAnalysisStore();
+
+  const boardOrientation = getEffectiveBoardOrientation({
+    gameMode,
+    playOpponent,
+    playerColor,
+    analysisResult,
+    boardFlipped,
+  });
 
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
   const [draggedSquare, setDraggedSquare] = useState<Square | null>(null);
@@ -84,7 +151,17 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
     setSelectedSquare(null);
     setDraggedSquare(null);
     setPendingPromotion(null);
-  }, [gameMode, liveGameStarted, liveCurrentFen, currentMoveIndex, liveGameId]);
+  }, [
+    gameMode,
+    playOpponent,
+    playerColor,
+    liveGameStarted,
+    liveBotThinking,
+    liveGameResult,
+    liveCurrentFen,
+    currentMoveIndex,
+    liveGameId,
+  ]);
 
   // Derive board FEN
   const boardFen = useMemo(() => {
@@ -100,11 +177,31 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
     return analysisResult.moves[currentMoveIndex]?.fen ?? 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
   }, [gameMode, liveCurrentFen, analysisResult, currentMoveIndex]);
 
-  // Compute square highlights: last move + legal move hints in play mode, mistake/last move in review mode
-  const squareStyles = useMemo(() => {
-    if (gameMode === 'play') {
-      const styles: Record<string, Record<string, string | number>> = {};
+  // Derive check/checkmate status from the currently displayed FEN
+  const checkStatus = useMemo(() => {
+    try {
+      const chess = new Chess(boardFen);
+      if (!chess.inCheck()) {
+        return { checkedKingSquare: null as Square | null, winningKingSquare: null as Square | null, isMate: false };
+      }
+      const checkedColor = chess.turn();
+      const winningColor = checkedColor === 'w' ? 'b' : 'w';
+      const checkedKingSquare = chess.findPiece({ type: 'k', color: checkedColor })[0] ?? null;
+      const isMate = chess.isCheckmate();
+      const winningKingSquare = isMate
+        ? chess.findPiece({ type: 'k', color: winningColor })[0] ?? null
+        : null;
+      return { checkedKingSquare, winningKingSquare, isMate };
+    } catch {
+      return { checkedKingSquare: null as Square | null, winningKingSquare: null as Square | null, isMate: false };
+    }
+  }, [boardFen]);
 
+  // Compute square highlights: last move + check + hints in play mode, rating + check in review mode
+  const squareStyles = useMemo(() => {
+    const styles: Record<string, Record<string, string | number>> = {};
+
+    if (gameMode === 'play') {
       const lastMove = livePendingMove
         ? livePendingMove
         : currentMoveIndex >= 0 && liveMoves[currentMoveIndex]
@@ -116,11 +213,19 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
         styles[lastMove.to] = { ...LAST_MOVE_HIGHLIGHT_STYLE };
       }
 
+      if (checkStatus.checkedKingSquare) {
+        styles[checkStatus.checkedKingSquare] = {
+          ...styles[checkStatus.checkedKingSquare],
+          ...CHECK_SQUARE_TINT_STYLE,
+        };
+      }
+
       const activeSquare = draggedSquare ?? selectedSquare;
       if (
         !activeSquare ||
         !liveGameStarted ||
-        liveIsAnalyzingMove ||
+        liveBotThinking ||
+        liveGameResult ||
         currentMoveIndex !== liveMoves.length - 1
       ) {
         return styles;
@@ -128,11 +233,20 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
 
       try {
         const chess = new Chess(liveCurrentFen);
-        if (chess.isGameOver() || chess.turn() !== 'w') return styles;
+        if (chess.isGameOver() || (playOpponent === 'coach' && chess.turn() !== playerColor)) {
+          return styles;
+        }
         const piece = chess.get(activeSquare);
-        if (!piece || piece.color !== 'w') return styles;
+        if (!piece || piece.color !== chess.turn()) return styles;
 
-        styles[activeSquare] = SELECTED_SQUARE_STYLE;
+        if (activeSquare === checkStatus.checkedKingSquare) {
+          styles[activeSquare] = {
+            ...styles[activeSquare],
+            boxShadow: 'inset 0 0 0 3px rgba(250, 204, 21, 0.85)',
+          };
+        } else {
+          styles[activeSquare] = SELECTED_SQUARE_STYLE;
+        }
 
         for (const move of chess.moves({ square: activeSquare, verbose: true })) {
           const hasPiece = Boolean(chess.get(move.to));
@@ -147,63 +261,90 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
       }
     }
 
-    if (!analysisResult || currentMoveIndex < 0) return {};
+    if (analysisResult && currentMoveIndex >= 0) {
+      const currentMove = analysisResult.moves[currentMoveIndex];
+      if (currentMove) {
+        const { from, to } = uciToMove(currentMove.uci);
+        const meta = RATING_META[currentMove.mistakeType];
+        styles[from] = { backgroundColor: meta.squareTintFrom };
+        styles[to] = { backgroundColor: meta.squareTintTo };
+      }
+    }
 
-    const currentMove = analysisResult.moves[currentMoveIndex];
-    if (!currentMove) return {};
-
-    const { from, to } = uciToMove(currentMove.uci);
-    const mistakeType = currentMove.mistakeType;
-    const mistakeColor =
-      mistakeType !== 'best' && mistakeType !== 'good'
-        ? MISTAKE_HIGHLIGHT_COLORS[mistakeType]
-        : undefined;
-
-    if (mistakeColor) {
-      return {
-        [to]: { backgroundColor: mistakeColor },
-        [from]: { backgroundColor: mistakeColor.replace(/0\.\d+\)/, '0.2)') },
+    if (checkStatus.checkedKingSquare) {
+      styles[checkStatus.checkedKingSquare] = {
+        ...styles[checkStatus.checkedKingSquare],
+        ...CHECK_SQUARE_TINT_STYLE,
       };
     }
 
-    return {
-      [from]: LAST_MOVE_HIGHLIGHT_STYLE,
-      [to]: LAST_MOVE_HIGHLIGHT_STYLE,
-    };
+    return styles;
   }, [
     gameMode,
+    playOpponent,
+    playerColor,
     draggedSquare,
     selectedSquare,
     liveGameStarted,
-    liveIsAnalyzingMove,
+    liveBotThinking,
+    liveGameResult,
     livePendingMove,
     currentMoveIndex,
     liveMoves,
     liveCurrentFen,
     analysisResult,
+    checkStatus,
   ]);
 
-  // Arrow showing what Stockfish would have played instead
+  // Square overlay badges: review move rating + check/checkmate (check/checkmate takes priority)
+  const squareBadges = useMemo(() => {
+    const badges: Partial<Record<Square, SquareBadgeInfo>> = {};
+
+    if (gameMode === 'review' && analysisResult && currentMoveIndex >= 0) {
+      const currentMove = analysisResult.moves[currentMoveIndex];
+      if (currentMove) {
+        const { to } = uciToMove(currentMove.uci);
+        badges[to as Square] = { kind: 'rating', rating: currentMove.mistakeType };
+      }
+    }
+
+    if (checkStatus.checkedKingSquare) {
+      badges[checkStatus.checkedKingSquare] = {
+        kind: 'check',
+        badge: checkStatus.isMate ? 'checkmate' : 'check',
+      };
+    }
+    if (checkStatus.isMate && checkStatus.winningKingSquare) {
+      badges[checkStatus.winningKingSquare] = {
+        kind: 'check',
+        badge: 'winner',
+      };
+    }
+
+    return badges;
+  }, [gameMode, analysisResult, currentMoveIndex, checkStatus]);
+
+  // Arrow showing what Stockfish would have played instead (review mode only)
   const boardArrows = useMemo(() => {
-    const moves = gameMode === 'play' ? liveMoves : analysisResult?.moves;
-    const move = moves?.[currentMoveIndex];
-    if (!showSuggestions || !move?.bestMove || move.mistakeType === 'best') return [];
+    if (gameMode === 'play' || !showSuggestions || !analysisResult) return [];
+    const move = analysisResult.moves[currentMoveIndex];
+    if (!move?.bestMove || move.bestMove === move.uci) return [];
     const { from, to } = uciToMove(move.bestMove);
     return [[from as Square, to as Square]];
-  }, [gameMode, liveMoves, analysisResult, currentMoveIndex, showSuggestions]);
+  }, [gameMode, analysisResult, currentMoveIndex, showSuggestions]);
 
   // Handle piece dragging validity
   const isDraggablePiece = useCallback(
     (args: { piece: string }) => {
       const chess = getPlayableChess();
-      return Boolean(chess && args.piece.startsWith('w'));
+      return Boolean(chess && args.piece.startsWith(chess.turn()));
     },
     []
   );
 
   const onPieceDragBegin = useCallback((piece: string, sourceSquare: Square) => {
     const chess = getPlayableChess();
-    if (!chess || !piece.startsWith('w')) return;
+    if (!chess || !piece.startsWith(chess.turn())) return;
     setSelectedSquare(null);
     setDraggedSquare(sourceSquare);
   }, []);
@@ -214,9 +355,9 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
 
   const onPromotionCheck = useCallback(
     (sourceSquare: Square, targetSquare: Square, piece: string) => {
-      if (piece !== 'wP') return false;
+      if (piece[1] !== 'P') return false;
       const chess = getPlayableChess();
-      if (!chess) return false;
+      if (!chess || piece[0] !== chess.turn()) return false;
 
       const isPromo = chess
         .moves({ square: sourceSquare, verbose: true })
@@ -292,7 +433,7 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
       }
 
       const clickedPiece = chess.get(square);
-      if (clickedPiece && clickedPiece.color === 'w') {
+      if (clickedPiece && clickedPiece.color === chess.turn()) {
         setSelectedSquare(square);
       } else {
         setSelectedSquare(null);
@@ -326,33 +467,115 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
     [onLiveMove]
   );
 
+  // Derive verbose chess.js history for the reviewed PGN (supports custom starting FENs)
+  const reviewHistory = useMemo(() => {
+    const sourcePgn = analysisResult?.pgn;
+    if (!sourcePgn) return [];
+    try {
+      const chess = new Chess();
+      chess.loadPgn(sourcePgn.trim());
+      return chess.history({ verbose: true });
+    } catch {
+      return [];
+    }
+  }, [analysisResult]);
+
+  // Compute captured pieces up to the displayed position and board material advantage
+  const material = useMemo(() => {
+    const history =
+      gameMode === 'play'
+        ? currentMoveIndex >= 0 && liveMoves.length > 0
+          ? liveChess.history({ verbose: true }).slice(0, currentMoveIndex + 1)
+          : []
+        : currentMoveIndex >= 0
+        ? reviewHistory.slice(0, currentMoveIndex + 1)
+        : [];
+    return computeMaterialSummary(boardFen, history);
+  }, [gameMode, currentMoveIndex, liveMoves.length, liveChess, reviewHistory, boardFen]);
+
+  // Derive display names for White and Black bars
+  const playerNames = useMemo(() => {
+    if (gameMode === 'play') {
+      if (playOpponent === 'coach') {
+        return playerColor === 'b'
+          ? { w: 'Coach', b: 'You' }
+          : { w: 'You', b: 'Coach' };
+      }
+      return { w: 'White', b: 'Black' };
+    }
+
+    if (analysisResult?.gameType === 'coach') {
+      return analysisResult.playerColor === 'b'
+        ? { w: 'Coach', b: 'You' }
+        : { w: 'You', b: 'Coach' };
+    }
+    if (analysisResult?.gameType === 'friend') {
+      return { w: 'White', b: 'Black' };
+    }
+
+    const headers = extractPgnMetadata(analysisResult?.pgn ?? pgn);
+    const clean = (value: string | undefined, fallback: string) =>
+      value && value.trim() && value.trim() !== '?' ? value.trim() : fallback;
+    return {
+      w: clean(headers.White, 'White'),
+      b: clean(headers.Black, 'Black'),
+    };
+  }, [gameMode, playOpponent, playerColor, analysisResult, pgn]);
+
+  const topSide: Color = boardOrientation === 'white' ? 'b' : 'w';
+  const bottomSide: Color = boardOrientation === 'white' ? 'w' : 'b';
+
   return (
-    <div className="chess-board-wrapper w-full max-w-[480px] mx-auto">
-      <Chessboard
-        id="checkmate-ai-board"
-        position={boardFen}
-        boardOrientation="white"
-        areArrowsAllowed={false}
-        customSquareStyles={squareStyles}
-        customArrows={boardArrows}
-        customArrowColor="#22c55e"
-        customLightSquareStyle={BOARD_COLORS.lightSquareStyle}
-        customDarkSquareStyle={BOARD_COLORS.darkSquareStyle}
-        customBoardStyle={{
-          borderRadius: '8px',
-          boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
-        }}
-        isDraggablePiece={isDraggablePiece}
-        onPieceDragBegin={onPieceDragBegin}
-        onPieceDragEnd={onPieceDragEnd}
-        onPieceDrop={onPieceDrop}
-        onSquareClick={onSquareClick}
-        onPromotionCheck={onPromotionCheck}
-        showPromotionDialog={Boolean(pendingPromotion)}
-        promotionToSquare={pendingPromotion?.to ?? null}
-        onPromotionPieceSelect={onPromotionPieceSelect}
-        promotionDialogVariant="vertical"
-        animationDuration={200}
+    <div className="w-full max-w-[480px] lg:max-w-[min(480px,calc(100vh-18.5rem))] mx-auto flex flex-col gap-2">
+      <CapturedPiecesBar
+        side={topSide}
+        playerName={playerNames[topSide]}
+        captured={topSide === 'w' ? material.capturedByWhite : material.capturedByBlack}
+        advantage={topSide === 'w' ? material.whiteAdvantage : material.blackAdvantage}
+      />
+
+      <div className="chess-board-wrapper w-full">
+        <SquareBadgeContext.Provider value={squareBadges}>
+          <Chessboard
+            id="checkmate-ai-board"
+            position={boardFen}
+            boardOrientation={boardOrientation}
+            areArrowsAllowed={false}
+            customSquare={CustomSquare as CustomSquareRenderer}
+            customSquareStyles={squareStyles}
+            customArrows={boardArrows}
+            customArrowColor="#22c55e"
+            customLightSquareStyle={BOARD_COLORS.lightSquareStyle}
+            customDarkSquareStyle={BOARD_COLORS.darkSquareStyle}
+            customBoardStyle={{
+              borderRadius: '8px',
+              boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
+            }}
+            isDraggablePiece={isDraggablePiece}
+            onPieceDragBegin={onPieceDragBegin}
+            onPieceDragEnd={onPieceDragEnd}
+            onPieceDrop={onPieceDrop}
+            onSquareClick={onSquareClick}
+            onPromotionCheck={onPromotionCheck}
+            showPromotionDialog={Boolean(pendingPromotion)}
+            promotionToSquare={pendingPromotion?.to ?? null}
+            onPromotionPieceSelect={onPromotionPieceSelect}
+            promotionDialogVariant={
+              (boardOrientation === 'white' && pendingPromotion?.to[1] === '8') ||
+              (boardOrientation === 'black' && pendingPromotion?.to[1] === '1')
+                ? 'vertical'
+                : 'modal'
+            }
+            animationDuration={200}
+          />
+        </SquareBadgeContext.Provider>
+      </div>
+
+      <CapturedPiecesBar
+        side={bottomSide}
+        playerName={playerNames[bottomSide]}
+        captured={bottomSide === 'w' ? material.capturedByWhite : material.capturedByBlack}
+        advantage={bottomSide === 'w' ? material.whiteAdvantage : material.blackAdvantage}
       />
     </div>
   );

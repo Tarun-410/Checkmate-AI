@@ -38,24 +38,51 @@ const MISTAKE_CONFIG: Record<MistakeType, {
     bgColor: 'rgba(234,179,8,0.08)',
     borderColor: 'rgba(234,179,8,0.2)',
   },
-  good: { label: 'Good', symbol: '!', icon: TrendingDown, color: '#22c55e', bgColor: '', borderColor: '' },
-  brilliant: { label: 'Brilliant', symbol: '!!', icon: TrendingDown, color: '#06b6d4', bgColor: '', borderColor: '' },
-  best: { label: 'Best', symbol: '', icon: null, color: '#94a3b8', bgColor: '', borderColor: '' },
+  good: { label: 'Good', symbol: '✓', icon: TrendingDown, color: '#a3e635', bgColor: '', borderColor: '' },
+  excellent: { label: 'Excellent', symbol: '👍', icon: TrendingDown, color: '#2dd4bf', bgColor: '', borderColor: '' },
+  tricky: { label: 'Tricky', symbol: '!?', icon: TrendingDown, color: '#c084fc', bgColor: '', borderColor: '' },
+  book: { label: 'Book', symbol: '📖', icon: null, color: '#d6b48a', bgColor: '', borderColor: '' },
+  great: { label: 'Great', symbol: '!', icon: TrendingDown, color: '#60a5fa', bgColor: '', borderColor: '' },
+  brilliant: { label: 'Brilliant', symbol: '!!', icon: TrendingDown, color: '#22d3ee', bgColor: '', borderColor: '' },
+  best: { label: 'Best', symbol: '★', icon: null, color: '#4ade80', bgColor: '', borderColor: '' },
+  miss: {
+    label: 'Miss',
+    symbol: '×',
+    icon: AlertTriangle,
+    color: '#ff6b4a',
+    bgColor: 'rgba(234,88,50,0.08)',
+    borderColor: 'rgba(234,88,50,0.2)',
+  },
 };
 
 interface MistakeCardProps {
   mistake: GameMistake;
+  gameType?: 'upload' | 'friend' | 'coach';
+  playerColor?: 'w' | 'b';
   isSelected?: boolean;
   onClick?: () => void;
 }
 
-export function MistakeCard({ mistake, isSelected, onClick }: MistakeCardProps) {
+export function MistakeCard({
+  mistake,
+  gameType,
+  playerColor = 'w',
+  isSelected,
+  onClick,
+}: MistakeCardProps) {
   const [expanded, setExpanded] = useState(false);
   const config = MISTAKE_CONFIG[mistake.mistakeType];
   if (!config || !config.bgColor) return null;
 
   const evalSwingPawns = Math.abs(mistake.evalSwing / 100).toFixed(1);
   const side = mistake.positionFen.split(' ')[1] === 'w' ? 'White' : 'Black';
+  const mySide = playerColor === 'b' ? 'Black' : 'White';
+  const sideLabel =
+    gameType === 'coach'
+      ? side === mySide
+        ? `You (${side})`
+        : `Bot (${side})`
+      : side;
 
   return (
     <motion.div
@@ -101,7 +128,7 @@ export function MistakeCard({ mistake, isSelected, onClick }: MistakeCardProps) 
                   border: `1px solid ${config.borderColor}`,
                 }}
               >
-                {config.label}
+                {sideLabel} · {config.label}
               </span>
             </div>
             {/* Eval swing */}
@@ -160,11 +187,11 @@ export function MistakeCard({ mistake, isSelected, onClick }: MistakeCardProps) 
   );
 }
 
-import { calculateAccuracy, extractMistakes, formatEval } from '@/lib/chess/mistake-detector';
+import { formatEval } from '@/lib/chess/mistake-detector';
 import { useMemo } from 'react';
 
 // ============================================================
-// MistakeList — shows all mistakes
+// MistakeList — shows all mistakes (review mode only)
 // ============================================================
 export function MistakeList() {
   const {
@@ -173,40 +200,38 @@ export function MistakeList() {
     setSelectedMistake,
     setCurrentMoveIndex,
     gameMode,
-    liveMoves,
   } = useAnalysisStore();
 
-  const isPlayMode = gameMode === 'play';
-
   const mistakes = useMemo<GameMistake[]>(() => {
-    if (isPlayMode) {
-      return extractMistakes(liveMoves).map((m) => ({
-        ...m,
-        aiExplanation: liveMoves[m.ply].aiExplanation ?? '',
-      }));
-    }
+    if (gameMode === 'play') return [];
     return analysisResult?.mistakes ?? [];
-  }, [isPlayMode, liveMoves, analysisResult]);
+  }, [gameMode, analysisResult]);
 
-  const blunderCount = useMemo(() => {
-    return mistakes.filter((m) => m.mistakeType === 'blunder').length;
-  }, [mistakes]);
+  const blunderCount = useMemo(
+    () => mistakes.filter((m) => m.mistakeType === 'blunder').length,
+    [mistakes]
+  );
 
-  const mistakeCount = useMemo(() => {
-    return mistakes.filter((m) => m.mistakeType === 'mistake').length;
-  }, [mistakes]);
+  const mistakeCount = useMemo(
+    () => mistakes.filter((m) => m.mistakeType === 'mistake').length,
+    [mistakes]
+  );
 
-  const inaccuracyCount = useMemo(() => {
-    return mistakes.filter((m) => m.mistakeType === 'inaccuracy').length;
-  }, [mistakes]);
+  const inaccuracyCount = useMemo(
+    () => mistakes.filter((m) => m.mistakeType === 'inaccuracy').length,
+    [mistakes]
+  );
 
-  const averageAccuracy = useMemo(() => {
-    if (isPlayMode) {
-      if (liveMoves.length === 0) return 100;
-      return calculateAccuracy(liveMoves);
-    }
-    return analysisResult?.averageAccuracy ?? 0;
-  }, [isPlayMode, liveMoves, analysisResult]);
+  const isFriendGame = analysisResult?.gameType === 'friend';
+  const averageAccuracy =
+    analysisResult?.gameType === 'coach'
+      ? (analysisResult.playerColor === 'b'
+          ? analysisResult.blackAccuracy
+          : analysisResult.whiteAccuracy) ??
+        analysisResult.averageAccuracy
+      : analysisResult?.averageAccuracy ?? 0;
+
+  if (gameMode === 'play' || !analysisResult) return null;
 
   if (mistakes.length === 0) {
     return (
@@ -236,25 +261,33 @@ export function MistakeList() {
           <div className="text-lg font-black text-[#eab308]">{inaccuracyCount}</div>
           <div className="text-[10px] text-[#475569] uppercase tracking-wide font-medium">Inaccuracies</div>
         </div>
-        <div className="text-center">
-          <div className="text-lg font-black text-[#a855f7]">{averageAccuracy}%</div>
-          <div className="text-[10px] text-[#475569] uppercase tracking-wide font-medium">Accuracy</div>
-        </div>
+        {isFriendGame ? (
+          <div className="text-center">
+            <div className="text-xs font-black text-[#a855f7] leading-tight mt-0.5">
+              W {analysisResult.whiteAccuracy ?? 0}% · B {analysisResult.blackAccuracy ?? 0}%
+            </div>
+            <div className="text-[10px] text-[#475569] uppercase tracking-wide font-medium mt-0.5">Accuracy</div>
+          </div>
+        ) : (
+          <div className="text-center">
+            <div className="text-lg font-black text-[#a855f7]">{averageAccuracy}%</div>
+            <div className="text-[10px] text-[#475569] uppercase tracking-wide font-medium">Accuracy</div>
+          </div>
+        )}
       </div>
 
       {/* Mistake cards */}
       <div className="space-y-2 max-h-[400px] overflow-y-auto pr-1">
-        {mistakes.map((mistake, i) => (
+        {mistakes.map((mistake) => (
           <MistakeCard
             key={mistake.ply}
             mistake={mistake}
+            gameType={analysisResult.gameType}
+            playerColor={analysisResult.playerColor}
             isSelected={selectedMistake?.ply === mistake.ply}
             onClick={() => {
               setSelectedMistake(mistake);
               setCurrentMoveIndex(mistake.ply);
-              if (isPlayMode) {
-                useAnalysisStore.setState({ liveCurrentFen: liveMoves[mistake.ply].fen });
-              }
             }}
           />
         ))}

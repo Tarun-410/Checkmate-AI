@@ -2,7 +2,17 @@
 // Zustand Store — Global analysis state management
 // ============================================================
 import { create } from 'zustand';
-import type { AnalysisResult, ChessMove, GameMistake, CoachingMessage } from '@/types';
+import { Chess } from 'chess.js';
+import type {
+  AnalysisResult,
+  GameMistake,
+  CoachingMessage,
+  PlayOpponent,
+  PlayerColorChoice,
+  PlayerColor,
+  LiveMove,
+  LiveGameResult,
+} from '@/types';
 
 interface AnalysisState {
   // PGN Input
@@ -32,23 +42,31 @@ interface AnalysisState {
   setCoachMessages: (msgs: CoachingMessage[]) => void;
   clearCoachMessages: () => void;
 
-  // Game Mode: 'review' (Upload PGN) or 'play' (Play vs Coach)
+  // Game Mode: 'review' (Upload PGN / Post-Game Review) or 'play' (Live Play)
   gameMode: 'review' | 'play';
   setGameMode: (mode: 'review' | 'play') => void;
+  boardFlipped: boolean;
+  toggleBoardFlipped: () => void;
+  setBoardFlipped: (flipped: boolean) => void;
 
   // Live Play state
+  playOpponent: PlayOpponent;
+  setPlayOpponent: (opponent: PlayOpponent) => void;
+  playColorChoice: PlayerColorChoice;
+  setPlayColorChoice: (choice: PlayerColorChoice) => void;
+  playerColor: PlayerColor;
   liveGameStarted: boolean;
   setLiveGameStarted: (v: boolean) => void;
   liveCurrentFen: string;
-  liveCoachFeedback: string | null;
-  liveMoves: ChessMove[];
-  liveIsAnalyzingMove: boolean;
+  liveMoves: LiveMove[];
+  liveChess: Chess;
+  liveBotThinking: boolean;
   livePendingMove: { from: string; to: string } | null;
+  liveGameResult: LiveGameResult | null;
   liveGameId: number; // changes on restart so late engine replies are ignored
 
   setLiveCurrentFen: (fen: string) => void;
-  setLiveCoachFeedback: (feedback: string | null) => void;
-  resetLiveGame: () => void;
+  resetLiveGame: (opponent?: PlayOpponent, colorChoice?: PlayerColorChoice) => void;
 
   // Reset everything
   reset: () => void;
@@ -56,15 +74,22 @@ interface AnalysisState {
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
-const freshLiveGame = {
+function resolvePlayerColor(choice: PlayerColorChoice): PlayerColor {
+  if (choice === 'white') return 'w';
+  if (choice === 'black') return 'b';
+  return Math.random() < 0.5 ? 'w' : 'b';
+}
+
+const createFreshLiveGame = () => ({
   currentMoveIndex: -1,
   liveGameStarted: false,
   liveCurrentFen: START_FEN,
-  liveCoachFeedback: null,
-  liveMoves: [],
-  liveIsAnalyzingMove: false,
-  livePendingMove: null,
-};
+  liveMoves: [] as LiveMove[],
+  liveChess: new Chess(),
+  liveBotThinking: false,
+  livePendingMove: null as { from: string; to: string } | null,
+  liveGameResult: null as LiveGameResult | null,
+});
 
 export const useAnalysisStore = create<AnalysisState>((set) => ({
   pgn: '',
@@ -82,6 +107,7 @@ export const useAnalysisStore = create<AnalysisState>((set) => ({
       analysisResult: null,
       selectedMistake: null,
       currentMoveIndex: -1,
+      coachMessages: [],
       gameMode: 'review',
     }),
   setAnalysisResult: (analysisResult) =>
@@ -102,18 +128,39 @@ export const useAnalysisStore = create<AnalysisState>((set) => ({
   // Game Mode
   gameMode: 'review',
   setGameMode: (gameMode) => set({ gameMode }),
+  boardFlipped: false,
+  toggleBoardFlipped: () => set((s) => ({ boardFlipped: !s.boardFlipped })),
+  setBoardFlipped: (boardFlipped) => set({ boardFlipped }),
 
   // Live play
-  ...freshLiveGame,
+  playOpponent: 'coach',
+  setPlayOpponent: (playOpponent) => set({ playOpponent }),
+  playColorChoice: 'white',
+  setPlayColorChoice: (playColorChoice) => set({ playColorChoice }),
+  playerColor: 'w',
+  ...createFreshLiveGame(),
   liveGameId: 0,
   setLiveGameStarted: (liveGameStarted) => set({ liveGameStarted }),
   setLiveCurrentFen: (liveCurrentFen) => set({ liveCurrentFen }),
-  setLiveCoachFeedback: (liveCoachFeedback) => set({ liveCoachFeedback }),
-  resetLiveGame: () => set((s) => ({ ...freshLiveGame, liveGameId: s.liveGameId + 1 })),
+  resetLiveGame: (opponent, colorChoice) =>
+    set((s) => {
+      const nextOpponent = opponent ?? s.playOpponent;
+      const nextChoice = colorChoice ?? s.playColorChoice;
+      const nextColor = nextOpponent === 'coach' ? resolvePlayerColor(nextChoice) : 'w';
+      return {
+        ...createFreshLiveGame(),
+        playOpponent: nextOpponent,
+        playColorChoice: nextChoice,
+        playerColor: nextColor,
+        boardFlipped:
+          nextOpponent === 'coach' && nextColor !== s.playerColor ? false : s.boardFlipped,
+        liveGameId: s.liveGameId + 1,
+      };
+    }),
 
   reset: () =>
     set((s) => ({
-      ...freshLiveGame,
+      ...createFreshLiveGame(),
       liveGameId: s.liveGameId + 1,
       pgn: '',
       isAnalyzing: false,
@@ -123,5 +170,26 @@ export const useAnalysisStore = create<AnalysisState>((set) => ({
       selectedMistake: null,
       coachMessages: [],
       gameMode: 'review',
+      boardFlipped: false,
     })),
 }));
+
+export function getEffectiveBoardOrientation(state: {
+  gameMode: 'review' | 'play';
+  playOpponent: PlayOpponent;
+  playerColor: PlayerColor;
+  analysisResult: AnalysisResult | null;
+  boardFlipped: boolean;
+}): 'white' | 'black' {
+  const baseOrientation: 'white' | 'black' =
+    state.gameMode === 'play'
+      ? state.playOpponent === 'coach' && state.playerColor === 'b'
+        ? 'black'
+        : 'white'
+      : state.analysisResult?.gameType === 'coach' && state.analysisResult.playerColor === 'b'
+      ? 'black'
+      : 'white';
+
+  if (!state.boardFlipped) return baseOrientation;
+  return baseOrientation === 'white' ? 'black' : 'white';
+}

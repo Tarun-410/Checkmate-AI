@@ -30,10 +30,11 @@ export function useCoaching() {
       if (!userText.trim() || isStreaming) return;
 
       const state = useAnalysisStore.getState();
+      if (state.gameMode === 'play') return;
+
       const history = state.coachMessages.slice(-8);
-      const playing = state.gameMode === 'play';
-      const result = playing ? null : state.analysisResult;
-      const move = (playing ? state.liveMoves : result?.moves)?.[state.currentMoveIndex];
+      const result = state.analysisResult;
+      const move = result?.moves?.[state.currentMoveIndex];
       const reply = message('assistant', '');
       state.addCoachMessage(message('user', userText));
       state.addCoachMessage(reply);
@@ -46,9 +47,9 @@ export function useCoaching() {
           body: JSON.stringify({
             message: userText,
             playerRating,
-            currentFen: move?.fen ?? (playing ? state.liveCurrentFen : undefined),
+            currentFen: move?.fen,
             currentMoveContext: move
-              ? `Player is looking at move ${move.moveNumber} (${move.color === 'w' ? 'White' : 'Black'}: ${move.san}), classified as ${move.mistakeType}.`
+              ? `Player is looking at move ${move.moveNumber} (${move.color === 'w' ? 'White' : 'Black'}: ${move.san}), classified as ${move.mistakeType}.${move.bestMoveSan ? ` Stockfish preferred ${move.bestMoveSan}.` : ''}`
               : undefined,
             sessionHistory: history,
             gameContext: result
@@ -56,6 +57,8 @@ export function useCoaching() {
                   blunderCount: result.blunderCount,
                   inaccuracyCount: result.inaccuracyCount,
                   averageAccuracy: result.averageAccuracy,
+                  gameType: result.gameType,
+                  playerColor: result.playerColor,
                 }
               : undefined,
           }),

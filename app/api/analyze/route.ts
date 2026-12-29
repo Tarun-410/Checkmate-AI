@@ -32,9 +32,16 @@ export async function POST(req: NextRequest) {
     .map((m, index) => ({ m, index }))
     .sort((a, b) => a.m.evalSwing - b.m.evalSwing)
     .slice(0, MAX_MISTAKES);
+  const gameType =
+    body?.gameType === 'friend' || body?.gameType === 'coach' || body?.gameType === 'upload'
+      ? body.gameType
+      : undefined;
+  const playerColor = body?.playerColor === 'b' ? 'b' : 'w';
   const texts = await generateMistakeExplanations(
     chosen.map((c) => c.m),
-    Number(body.playerRating) || undefined
+    Number(body.playerRating) || undefined,
+    gameType,
+    playerColor
   );
   const explanations: string[] = mistakes.map(() => '');
   chosen.forEach((c, i) => (explanations[c.index] = texts[i] ?? ''));

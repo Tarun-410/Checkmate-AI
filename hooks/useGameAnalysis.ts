@@ -5,24 +5,30 @@
 
 import { useCallback } from 'react';
 import { useAnalysisStore } from '@/store/analysis-store';
-import { parsePgn, extractPgnMetadata } from '@/lib/chess/pgn-parser';
+import { parsePgn, extractPgnMetadata, extractPgnRatings } from '@/lib/chess/pgn-parser';
 import { buildMove } from '@/lib/chess/analyze';
 import { evaluatePosition } from '@/lib/chess/engine';
-import { extractMistakes, calculateAccuracy } from '@/lib/chess/mistake-detector';
-import type { AnalysisResult, ChessMove } from '@/types';
+import {
+  extractMistakes,
+  calculateAccuracy,
+  estimateSideRating,
+} from '@/lib/chess/mistake-detector';
+import type { AnalysisGameType, AnalysisResult, ChessMove, PlayerColor } from '@/types';
 
 let latestRun = 0;
 
 async function explain(
   mistakes: ReturnType<typeof extractMistakes>,
-  playerRating?: number
+  playerRating?: number,
+  gameType?: AnalysisGameType,
+  playerColor?: PlayerColor
 ): Promise<string[]> {
   if (mistakes.length === 0) return [];
   try {
     const response = await fetch('/api/analyze', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mistakes, playerRating }),
+      body: JSON.stringify({ mistakes, playerRating, gameType, playerColor }),
     });
     if (!response.ok) return [];
     return (await response.json()).explanations ?? [];
@@ -32,7 +38,13 @@ async function explain(
 }
 
 export function useGameAnalysis() {
-  const analyzeGame = useCallback(async (pgn: string, playerRating?: number) => {
+  const analyzeGame = useCallback(
+    async (
+      pgn: string,
+      playerRating?: number,
+      gameType: AnalysisGameType = 'upload',
+      playerColor: PlayerColor = 'w'
+    ) => {
     const run = ++latestRun;
     const store = useAnalysisStore.getState();
     // A newer run, or "New Game", makes this one obsolete
@@ -47,37 +59,70 @@ export function useGameAnalysis() {
 
     try {
       const { positions } = parsed;
+      const ratings = extractPgnRatings(pgn);
       const moves: ChessMove[] = [];
       let before = await evaluatePosition(positions[0].fenBefore);
       for (let i = 0; i < positions.length; i++) {
         const position = positions[i];
+        const prevPos = i > 0 ? positions[i - 1] : undefined;
         const after = await evaluatePosition(position.fen);
         if (stale()) return;
-        moves.push(buildMove(position.fenBefore, position.uci, before, after));
+        moves.push(
+          buildMove(position.fenBefore, position.uci, before, after, {
+            prevMistakeType: moves[i - 1]?.mistakeType,
+            prevMoveWasCapture: prevPos?.isCapture,
+            prevMoveTo: prevPos?.to,
+            whiteElo: ratings.whiteElo,
+            blackElo: ratings.blackElo,
+          })
+        );
         before = after;
         useAnalysisStore.setState({ analysisProgress: { done: i + 1, total: positions.length } });
       }
 
       const found = extractMistakes(moves);
-      const explanations = await explain(found, playerRating);
+      const explanations = await explain(found, playerRating, gameType, playerColor);
       if (stale()) return;
 
-      const mistakes = found.map((m, i) => ({
-        ...m,
-        aiExplanation:
-          explanations[i] ||
-          `${m.moveSan} was ${m.mistakeType === 'inaccuracy' ? 'an inaccuracy' : `a ${m.mistakeType}`}.${
-            m.bestMoveSan ? ` Stockfish preferred ${m.bestMoveSan}.` : ''
-          }`,
-      }));
+      const mySide = playerColor === 'b' ? 'Black' : 'White';
+      const mistakes = found.map((m, i) => {
+        const side = m.positionFen.split(' ')[1] === 'w' ? 'White' : 'Black';
+        const actor =
+          gameType === 'coach'
+            ? side === mySide
+              ? 'Your move'
+              : `${side} (bot)`
+            : side;
+        return {
+          ...m,
+          aiExplanation:
+            explanations[i] ||
+            `${actor} ${m.moveSan} was ${m.mistakeType === 'inaccuracy' ? 'an inaccuracy' : `a ${m.mistakeType}`}.${
+              m.bestMoveSan ? ` Stockfish preferred ${m.bestMoveSan}.` : ''
+            }`,
+        };
+      });
       const count = (type: string) => mistakes.filter((m) => m.mistakeType === type).length;
+      const whiteMoves = moves.filter((m) => m.color === 'w');
+      const blackMoves = moves.filter((m) => m.color === 'b');
       const result: AnalysisResult = {
         moves,
         mistakes,
         blunderCount: count('blunder'),
         mistakeCount: count('mistake'),
         inaccuracyCount: count('inaccuracy'),
-        averageAccuracy: calculateAccuracy(moves),
+        averageAccuracy: calculateAccuracy(moves, ratings),
+        whiteAccuracy:
+          whiteMoves.length > 0 ? calculateAccuracy(whiteMoves, ratings) : undefined,
+        blackAccuracy:
+          blackMoves.length > 0 ? calculateAccuracy(blackMoves, ratings) : undefined,
+        whiteElo: ratings.whiteElo,
+        blackElo: ratings.blackElo,
+        whiteEstimatedRating: estimateSideRating(moves, 'w', ratings),
+        blackEstimatedRating: estimateSideRating(moves, 'b', ratings),
+        gameType,
+        playerColor: gameType === 'coach' ? playerColor : undefined,
+        pgn,
       };
       store.setAnalysisResult(result);
 

@@ -2,7 +2,38 @@
 // Checkmate AI — Global TypeScript Type Definitions
 // ============================================================
 
-export type MistakeType = 'blunder' | 'mistake' | 'inaccuracy' | 'good' | 'brilliant' | 'best';
+export type MistakeType =
+  | 'brilliant'
+  | 'great'
+  | 'tricky'
+  | 'book'
+  | 'best'
+  | 'excellent'
+  | 'good'
+  | 'inaccuracy'
+  | 'mistake'
+  | 'miss'
+  | 'blunder';
+export type PlayOpponent = 'friend' | 'coach';
+export type PlayerColorChoice = 'white' | 'black' | 'random';
+export type PlayerColor = 'w' | 'b';
+export type AnalysisGameType = 'upload' | 'friend' | 'coach';
+
+export interface LiveMove {
+  moveNumber: number;
+  color: 'w' | 'b';
+  san: string;
+  uci: string;
+  fenBefore: string;
+  fen: string;
+}
+
+export interface LiveGameResult {
+  outcome: 'white' | 'black' | 'draw';
+  reason: string;
+  pgnResult: '1-0' | '0-1' | '1/2-1/2';
+  label: string;
+}
 
 export interface ChessMove {
   moveNumber: number;
@@ -98,6 +129,15 @@ export interface AnalysisResult {
   inaccuracyCount: number;
   mistakeCount: number;
   averageAccuracy: number;
+  whiteAccuracy?: number;
+  blackAccuracy?: number;
+  whiteElo?: number | null;
+  blackElo?: number | null;
+  whiteEstimatedRating?: number | null;
+  blackEstimatedRating?: number | null;
+  gameType?: AnalysisGameType;
+  playerColor?: PlayerColor;
+  pgn?: string;
   gameId?: string;
 }
 
@@ -111,6 +151,8 @@ export interface CoachRequest {
     blunderCount: number;
     inaccuracyCount: number;
     averageAccuracy: number;
+    gameType?: AnalysisGameType;
+    playerColor?: PlayerColor;
   };
 }
 

@@ -3,7 +3,7 @@
 // Converts Stockfish raw analysis into human-friendly coaching text
 // ============================================================
 import OpenAI from 'openai';
-import type { CoachingMessage, MistakeType } from '@/types';
+import type { AnalysisGameType, CoachingMessage, MistakeType, PlayerColor } from '@/types';
 import { getCoachDifficultyByRating } from '@/lib/chess/coach-difficulty';
 
 // Ignore the placeholder values copied from .env.local.example
@@ -87,18 +87,30 @@ export async function generateMistakeExplanations(
     bestMoveSan?: string;
     positionFen: string;
   }>,
-  playerRating?: number
+  playerRating?: number,
+  gameType?: AnalysisGameType,
+  playerColor: PlayerColor = 'w'
 ): Promise<string[]> {
   if (mistakes.length === 0) return [];
 
   const list = mistakes
     .map((m, i) => {
       const lost = Math.abs(m.evalSwing / 100).toFixed(1);
-      return `${i + 1}. ${m.moveSan} on move ${m.moveNumber} (${m.mistakeType}, lost ${lost} pawns). Stockfish preferred ${m.bestMoveSan ?? 'another move'}. FEN before the move: ${m.positionFen}`;
+      const side = m.positionFen.split(' ')[1] === 'w' ? 'White' : 'Black';
+      return `${i + 1}. ${side} played ${m.moveSan} on move ${m.moveNumber} (${m.mistakeType}, lost ${lost} pawns). Stockfish preferred ${m.bestMoveSan ?? 'another move'}. FEN before the move: ${m.positionFen}`;
     })
     .join('\n');
 
-  const prompt = `Explain each of these chess moves in 1-3 encouraging sentences: why it has the stated classification and what was missed. Only claim tactics you can verify from the FEN.
+  const myColorName = playerColor === 'b' ? 'Black' : 'White';
+  const botColorName = playerColor === 'b' ? 'White' : 'Black';
+  const focusNote =
+    gameType === 'coach'
+      ? `The user played ${myColorName} against a computer coach bot (${botColorName}). Focus advice on the user (${myColorName}); for ${botColorName} mistakes, briefly note what the bot missed and how ${myColorName} could take advantage.`
+      : gameType === 'friend'
+      ? 'This was a friendly two-player game (White vs Black). Explicitly state whether White or Black made each mistake.'
+      : '';
+
+  const prompt = `Explain each of these chess moves in 1-3 encouraging sentences: why it has the stated classification and what was missed. ${focusNote} Only claim tactics you can verify from the FEN.
 
 ${list}
 
@@ -142,6 +154,8 @@ export async function streamCoachingResponse(
       blunderCount: number;
       inaccuracyCount: number;
       averageAccuracy: number;
+      gameType?: AnalysisGameType;
+      playerColor?: PlayerColor;
     };
   }
 ) {
@@ -151,9 +165,16 @@ export async function streamCoachingResponse(
 
   // Add game context if available
   if (context.gameContext) {
+    const myColorName = context.gameContext.playerColor === 'b' ? 'Black' : 'White';
+    const modeNote =
+      context.gameContext.gameType === 'coach'
+        ? ` This was a Play vs Coach game where the user played ${myColorName} against a bot; focus coaching advice on ${myColorName}.`
+        : context.gameContext.gameType === 'friend'
+        ? ' This was a two-player game (White vs Black); clarify whether White or Black played each move.'
+        : '';
     messages.push({
       role: 'system',
-      content: `Current game stats: ${context.gameContext.blunderCount} blunders, ${context.gameContext.inaccuracyCount} inaccuracies, ${context.gameContext.averageAccuracy}% accuracy.`,
+      content: `Current game stats: ${context.gameContext.blunderCount} blunders, ${context.gameContext.inaccuracyCount} inaccuracies, ${context.gameContext.averageAccuracy}% accuracy.${modeNote}`,
     });
   }
 

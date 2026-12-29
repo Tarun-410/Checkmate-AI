@@ -205,12 +205,15 @@ interface CoachingChatProps {
 export function CoachingChat({ playerRating }: CoachingChatProps) {
   const { sendMessage, isStreaming, coachMessages } = useCoaching();
   const [input, setInput] = useState('');
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  // Auto-scroll to bottom on new messages
+  // Scroll only the chat message container on new messages (never scroll the page)
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const container = messagesContainerRef.current;
+    if (container) {
+      container.scrollTop = container.scrollHeight;
+    }
   }, [coachMessages]);
 
   const handleSend = async () => {
@@ -246,7 +249,10 @@ export function CoachingChat({ playerRating }: CoachingChatProps) {
       </div>
 
       {/* Messages area */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4 min-h-0">
+      <div
+        ref={messagesContainerRef}
+        className="flex-1 overflow-y-auto p-4 space-y-4 min-h-0"
+      >
         {coachMessages.length === 0 ? (
           /* Welcome state */
           <div className="text-center py-6">
@@ -267,7 +273,7 @@ export function CoachingChat({ playerRating }: CoachingChatProps) {
                   key={q}
                   onClick={() => {
                     setInput(q);
-                    inputRef.current?.focus();
+                    inputRef.current?.focus({ preventScroll: true });
                   }}
                   className="w-full text-left px-3 py-2.5 rounded-lg border border-[rgba(148,163,184,0.08)] bg-[rgba(15,15,26,0.6)] text-xs text-[#94a3b8] hover:bg-[rgba(124,58,237,0.06)] hover:border-[rgba(124,58,237,0.2)] hover:text-[#f1f5f9] transition-all"
                 >
@@ -283,7 +289,6 @@ export function CoachingChat({ playerRating }: CoachingChatProps) {
             ))}
           </AnimatePresence>
         )}
-        <div ref={messagesEndRef} />
       </div>
 
       {/* Input area */}

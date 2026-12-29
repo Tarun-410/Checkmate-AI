@@ -11,6 +11,13 @@ export interface ParsedPosition {
   san: string;
   color: 'w' | 'b';
   moveNumber: number;
+  to: string;
+  isCapture: boolean;
+}
+
+export interface PlayerRatings {
+  whiteElo: number | null;
+  blackElo: number | null;
 }
 
 export interface PgnParseResult {
@@ -52,6 +59,8 @@ export function parsePgn(pgn: string): PgnParseResult {
     san: move.san,
     color: move.color,
     moveNumber: Number(move.before.split(' ')[5]),
+    to: move.to,
+    isCapture: move.isCapture(),
   }));
 
   return {
@@ -89,4 +98,21 @@ export function extractPgnMetadata(pgn: string): Record<string, string> {
     metadata[match[1]] = match[2];
   }
   return metadata;
+}
+
+export function parsePgnElo(value?: string): number | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!/^\d{3,4}$/.test(trimmed)) return null;
+  const elo = Number(trimmed);
+  if (!Number.isFinite(elo) || elo < 100 || elo > 3500) return null;
+  return elo;
+}
+
+export function extractPgnRatings(pgn: string): PlayerRatings {
+  const metadata = extractPgnMetadata(pgn);
+  return {
+    whiteElo: parsePgnElo(metadata.WhiteElo),
+    blackElo: parsePgnElo(metadata.BlackElo),
+  };
 }
