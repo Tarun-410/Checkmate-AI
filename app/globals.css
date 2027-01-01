@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
 @tailwind base;
 @tailwind components;
@@ -6,49 +6,40 @@
 
 /* ============================================================
    CSS Custom Properties — Checkmate AI Design System
-   Dark chess-inspired premium palette
+   Flat dark palette
    ============================================================ */
 :root {
   /* Backgrounds */
-  --bg-primary: #080810;
-  --bg-surface: #0f0f1a;
-  --bg-elevated: #14142a;
-  --bg-card: #1a1a2e;
-  --bg-glass: rgba(20, 20, 42, 0.6);
+  --bg-primary: #262522;
+  --bg-surface: #32312e;
+  --bg-elevated: #32312e;
+  --bg-card: #32312e;
+  --bg-glass: #32312e;
 
   /* Accent Colors */
-  --accent-purple: #7c3aed;
-  --accent-purple-light: #a855f7;
-  --accent-cyan: #06b6d4;
-  --accent-cyan-light: #22d3ee;
-  --accent-gold: #f59e0b;
+  --accent-primary: #527a33;
+  --accent-primary-hover: #5e8b3b;
 
   /* Status Colors */
   --color-blunder: #ef4444;
   --color-mistake: #f97316;
   --color-inaccuracy: #eab308;
-  --color-good: #22c55e;
-  --color-brilliant: #06b6d4;
-  --color-best: #8b5cf6;
+  --color-good: #527a33;
+  --color-brilliant: #26c6da;
+  --color-best: #81b64c;
 
   /* Text */
-  --text-primary: #f1f5f9;
-  --text-secondary: #94a3b8;
-  --text-muted: #475569;
-  --text-accent: #a855f7;
+  --text-primary: #ffffff;
+  --text-secondary: #b4b2ad;
+  --text-muted: #8a8883;
 
   /* Borders */
-  --border: rgba(148, 163, 184, 0.1);
-  --border-accent: rgba(124, 58, 237, 0.3);
+  --border: #45433f;
+  --border-accent: #527a33;
 
-  /* Gradients */
-  --gradient-hero: linear-gradient(135deg, #7c3aed 0%, #06b6d4 100%);
-  --gradient-card: linear-gradient(135deg, rgba(124, 58, 237, 0.1) 0%, rgba(6, 182, 212, 0.05) 100%);
-
-  /* Shadows */
-  --shadow-glow: 0 0 40px rgba(124, 58, 237, 0.15);
-  --shadow-card: 0 4px 24px rgba(0, 0, 0, 0.4);
-  --shadow-elevated: 0 8px 48px rgba(0, 0, 0, 0.6);
+  /* Board Squares */
+  --board-light: #ebecd0;
+  --board-dark: #739552;
 }
 
 /* ============================================================
@@ -82,14 +73,25 @@ body {
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: var(--bg-surface);
+  background: var(--bg-primary);
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(124, 58, 237, 0.4);
+  background: #4a4843;
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(124, 58, 237, 0.6);
+  background: #5c5953;
+}
+
+/* Keyboard Focus */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
 }
 
 /* ============================================================
@@ -102,7 +104,8 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 code, pre, .font-mono {
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ============================================================

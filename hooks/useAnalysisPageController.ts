@@ -64,28 +64,42 @@ export function useAnalysisPageController() {
       .catch(() => undefined);
   }, [setPgn]);
 
-  // Restore saved live game after reload (unless opening a saved game from Dashboard)
+  // Restore saved live game after reload (unless opening a saved game or analyze mode)
   useEffect(() => {
     if (restoredLiveRef.current) return;
     restoredLiveRef.current = true;
-    if (new URLSearchParams(window.location.search).has('game')) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('game')) return;
+
+    const modeParam = params.get('mode');
+    if (modeParam === 'analyze') {
+      setGameMode('review');
+      setActiveTab('input');
+      return;
+    }
 
     const rebuilt = loadSavedLiveGame();
-    if (!rebuilt) return;
+    if (rebuilt) {
+      const detected = rebuilt.saved.result ?? detectGameResult(rebuilt.chess);
+      restoreLiveGame(rebuilt, detected);
 
-    const detected = rebuilt.saved.result ?? detectGameResult(rebuilt.chess);
-    restoreLiveGame(rebuilt, detected);
-
-    const botSide = rebuilt.saved.playerColor === 'w' ? 'b' : 'w';
-    if (
-      rebuilt.saved.playOpponent === 'coach' &&
-      !detected &&
-      !rebuilt.chess.isGameOver() &&
-      rebuilt.chess.turn() === botSide
-    ) {
-      playBotMove();
+      const botSide = rebuilt.saved.playerColor === 'w' ? 'b' : 'w';
+      if (
+        rebuilt.saved.playOpponent === 'coach' &&
+        !detected &&
+        !rebuilt.chess.isGameOver() &&
+        rebuilt.chess.turn() === botSide
+      ) {
+        playBotMove();
+      }
+      return;
     }
-  }, [restoreLiveGame, playBotMove]);
+
+    if (modeParam === 'play') {
+      setGameMode('play');
+      setActiveTab('play');
+    }
+  }, [restoreLiveGame, playBotMove, setGameMode, setActiveTab]);
 
   const moves = useMemo(
     () => (gameMode === 'play' ? liveMoves : analysisResult?.moves ?? []),

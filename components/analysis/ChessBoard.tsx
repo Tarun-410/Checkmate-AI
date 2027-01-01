@@ -4,9 +4,12 @@ import {
   useState,
   useMemo,
   useCallback,
+  useRef,
+  useEffect,
   createContext,
   useContext,
   forwardRef,
+  type MouseEvent as ReactMouseEvent,
 } from 'react';
 import { Chessboard } from 'react-chessboard';
 import type {
@@ -20,6 +23,11 @@ import type { MistakeType } from '@/types';
 import { uciToMove } from '@/lib/chess/analyze';
 import { extractPgnMetadata } from '@/lib/chess/pgn-parser';
 import { computeMaterialSummary } from '@/lib/chess/material';
+import {
+  buildArrowGeometry,
+  gridToSquare,
+  type BoardArrow,
+} from '@/lib/chess/arrows';
 import { CapturedPiecesBar } from '@/components/analysis/CapturedPiecesBar';
 import {
   CheckStatusBadge,
@@ -35,7 +43,10 @@ const BOARD_COLORS = {
 };
 
 const LAST_MOVE_HIGHLIGHT_STYLE = { backgroundColor: 'rgba(255, 255, 51, 0.5)' };
+const USER_RIGHT_CLICK_HIGHLIGHT_STYLE = { backgroundColor: 'rgba(235, 97, 80, 0.72)' };
 const CHECK_SQUARE_TINT_STYLE = { backgroundColor: 'rgba(239, 68, 68, 0.55)' };
+const SUGGESTION_ARROW_COLOR = '#22c55e';
+const USER_ARROW_COLOR = '#f59e0b';
 const SELECTED_SQUARE_STYLE = { backgroundColor: 'rgba(250, 204, 21, 0.45)' };
 const EMPTY_MOVE_HINT_STYLE = {
   backgroundImage:
@@ -141,6 +152,7 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
 
   // Keyed state resets selection/drag/promotion automatically on move, restart, navigation, or mode change
   const boardStateKey = `${gameMode}:${playOpponent}:${playerColor}:${liveGameStarted}:${liveBotThinking}:${liveGameResult?.pgnResult ?? ''}:${liveCurrentFen}:${currentMoveIndex}:${liveGameId}`;
+  const annotationKey = `${boardStateKey}:${analysisResult?.pgn ?? ''}`;
 
   const [selectedState, setSelectedState] = useState<{ key: string; value: Square } | null>(null);
   const [draggedState, setDraggedState] = useState<{ key: string; value: Square } | null>(null);
@@ -148,10 +160,28 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
     key: string;
     value: { from: Square; to: Square };
   } | null>(null);
+  const [userArrowsState, setUserArrowsState] = useState<{
+    key: string;
+    value: BoardArrow[];
+  } | null>(null);
+  const [userHighlightsState, setUserHighlightsState] = useState<{
+    key: string;
+    value: Square[];
+  } | null>(null);
+  const [rightDrag, setRightDrag] = useState<{ from: Square; hoverSquare: Square } | null>(null);
+  const boardWrapperRef = useRef<HTMLDivElement>(null);
 
   const selectedSquare = selectedState?.key === boardStateKey ? selectedState.value : null;
   const draggedSquare = draggedState?.key === boardStateKey ? draggedState.value : null;
   const pendingPromotion = promotionState?.key === boardStateKey ? promotionState.value : null;
+  const userArrows = useMemo(
+    () => (userArrowsState?.key === annotationKey ? userArrowsState.value : []),
+    [userArrowsState, annotationKey]
+  );
+  const userHighlights = useMemo(
+    () => (userHighlightsState?.key === annotationKey ? userHighlightsState.value : []),
+    [userHighlightsState, annotationKey]
+  );
 
   const setSelectedSquare = useCallback(
     (value: Square | null) => setSelectedState(value ? { key: boardStateKey, value } : null),
@@ -201,7 +231,7 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
     }
   }, [boardFen]);
 
-  // Compute square highlights: last move + check + hints in play mode, rating + check in review mode
+  // Compute square highlights: last move + check + hints in play mode, rating + check in review mode, plus right-click highlights
   const squareStyles = useMemo(() => {
     const styles: Record<string, Record<string, string | number>> = {};
 
@@ -226,59 +256,62 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
 
       const activeSquare = draggedSquare ?? selectedSquare;
       if (
-        !activeSquare ||
-        !liveGameStarted ||
-        liveBotThinking ||
-        liveGameResult ||
-        currentMoveIndex !== liveMoves.length - 1
+        activeSquare &&
+        liveGameStarted &&
+        !liveBotThinking &&
+        !liveGameResult &&
+        currentMoveIndex === liveMoves.length - 1
       ) {
-        return styles;
+        try {
+          const chess = new Chess(liveCurrentFen);
+          if (!chess.isGameOver() && !(playOpponent === 'coach' && chess.turn() !== playerColor)) {
+            const piece = chess.get(activeSquare);
+            if (piece && piece.color === chess.turn()) {
+              if (activeSquare === checkStatus.checkedKingSquare) {
+                styles[activeSquare] = {
+                  ...styles[activeSquare],
+                  boxShadow: 'inset 0 0 0 3px rgba(250, 204, 21, 0.85)',
+                };
+              } else {
+                styles[activeSquare] = SELECTED_SQUARE_STYLE;
+              }
+
+              for (const move of chess.moves({ square: activeSquare, verbose: true })) {
+                const hasPiece = Boolean(chess.get(move.to));
+                styles[move.to] = {
+                  ...styles[move.to],
+                  ...(hasPiece ? CAPTURE_MOVE_HINT_STYLE : EMPTY_MOVE_HINT_STYLE),
+                };
+              }
+            }
+          }
+        } catch {
+          // Ignore invalid live FEN
+        }
+      }
+    } else {
+      if (analysisResult && currentMoveIndex >= 0) {
+        const currentMove = analysisResult.moves[currentMoveIndex];
+        if (currentMove) {
+          const { from, to } = uciToMove(currentMove.uci);
+          const meta = RATING_META[currentMove.mistakeType];
+          styles[from] = { backgroundColor: meta.squareTintFrom };
+          styles[to] = { backgroundColor: meta.squareTintTo };
+        }
       }
 
-      try {
-        const chess = new Chess(liveCurrentFen);
-        if (chess.isGameOver() || (playOpponent === 'coach' && chess.turn() !== playerColor)) {
-          return styles;
-        }
-        const piece = chess.get(activeSquare);
-        if (!piece || piece.color !== chess.turn()) return styles;
-
-        if (activeSquare === checkStatus.checkedKingSquare) {
-          styles[activeSquare] = {
-            ...styles[activeSquare],
-            boxShadow: 'inset 0 0 0 3px rgba(250, 204, 21, 0.85)',
-          };
-        } else {
-          styles[activeSquare] = SELECTED_SQUARE_STYLE;
-        }
-
-        for (const move of chess.moves({ square: activeSquare, verbose: true })) {
-          const hasPiece = Boolean(chess.get(move.to));
-          styles[move.to] = {
-            ...styles[move.to],
-            ...(hasPiece ? CAPTURE_MOVE_HINT_STYLE : EMPTY_MOVE_HINT_STYLE),
-          };
-        }
-        return styles;
-      } catch {
-        return styles;
+      if (checkStatus.checkedKingSquare) {
+        styles[checkStatus.checkedKingSquare] = {
+          ...styles[checkStatus.checkedKingSquare],
+          ...CHECK_SQUARE_TINT_STYLE,
+        };
       }
     }
 
-    if (analysisResult && currentMoveIndex >= 0) {
-      const currentMove = analysisResult.moves[currentMoveIndex];
-      if (currentMove) {
-        const { from, to } = uciToMove(currentMove.uci);
-        const meta = RATING_META[currentMove.mistakeType];
-        styles[from] = { backgroundColor: meta.squareTintFrom };
-        styles[to] = { backgroundColor: meta.squareTintTo };
-      }
-    }
-
-    if (checkStatus.checkedKingSquare) {
-      styles[checkStatus.checkedKingSquare] = {
-        ...styles[checkStatus.checkedKingSquare],
-        ...CHECK_SQUARE_TINT_STYLE,
+    for (const sq of userHighlights) {
+      styles[sq] = {
+        ...styles[sq],
+        ...USER_RIGHT_CLICK_HIGHLIGHT_STYLE,
       };
     }
 
@@ -298,6 +331,7 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
     liveCurrentFen,
     analysisResult,
     checkStatus,
+    userHighlights,
   ]);
 
   // Square overlay badges: review move rating + check/checkmate (check/checkmate takes priority)
@@ -328,14 +362,111 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
     return badges;
   }, [gameMode, analysisResult, currentMoveIndex, checkStatus]);
 
-  // Arrow showing what Stockfish would have played instead (review mode only)
-  const boardArrows = useMemo(() => {
-    if (gameMode === 'play' || !showSuggestions || !analysisResult) return [];
-    const move = analysisResult.moves[currentMoveIndex];
-    if (!move?.bestMove || move.bestMove === move.uci) return [];
-    const { from, to } = uciToMove(move.bestMove);
-    return [[from as Square, to as Square]];
-  }, [gameMode, analysisResult, currentMoveIndex, showSuggestions]);
+  // Best-move suggestion arrow (review mode) + user-drawn arrows + live right-drag preview
+  const renderedArrows = useMemo(() => {
+    const arrows: Array<{ arrow: BoardArrow; isPreview?: boolean }> = [];
+
+    if (gameMode !== 'play' && showSuggestions && analysisResult) {
+      const move = analysisResult.moves[currentMoveIndex];
+      if (move?.bestMove && move.bestMove !== move.uci) {
+        const { from, to } = uciToMove(move.bestMove);
+        arrows.push({
+          arrow: { from: from as Square, to: to as Square, color: SUGGESTION_ARROW_COLOR },
+        });
+      }
+    }
+
+    for (const arrow of userArrows) {
+      arrows.push({ arrow });
+    }
+
+    if (rightDrag && rightDrag.from !== rightDrag.hoverSquare) {
+      arrows.push({
+        arrow: { from: rightDrag.from, to: rightDrag.hoverSquare, color: USER_ARROW_COLOR },
+        isPreview: true,
+      });
+    }
+
+    return arrows;
+  }, [gameMode, analysisResult, currentMoveIndex, showSuggestions, userArrows, rightDrag]);
+
+  const getSquareFromClientPoint = useCallback(
+    (clientX: number, clientY: number): Square | null => {
+      const rect = boardWrapperRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+      const relX = (clientX - rect.left) / rect.width;
+      const relY = (clientY - rect.top) / rect.height;
+      if (relX < 0 || relX >= 1 || relY < 0 || relY >= 1) return null;
+      const col = Math.floor(relX * 8);
+      const row = Math.floor(relY * 8);
+      return gridToSquare(col, row, boardOrientation);
+    },
+    [boardOrientation]
+  );
+
+  const handleBoardMouseDownCapture = useCallback(
+    (e: ReactMouseEvent<HTMLDivElement>) => {
+      if (e.button === 0) {
+        setUserArrowsState(null);
+        setUserHighlightsState(null);
+        setRightDrag(null);
+        return;
+      }
+      if (e.button === 2) {
+        const sq = getSquareFromClientPoint(e.clientX, e.clientY);
+        if (sq) {
+          setRightDrag({ from: sq, hoverSquare: sq });
+        }
+      }
+    },
+    [getSquareFromClientPoint]
+  );
+
+  useEffect(() => {
+    if (!rightDrag) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      const sq = getSquareFromClientPoint(e.clientX, e.clientY);
+      if (sq) {
+        setRightDrag((prev) =>
+          prev && prev.hoverSquare !== sq ? { ...prev, hoverSquare: sq } : prev
+        );
+      }
+    };
+
+    const handleMouseUp = (e: MouseEvent) => {
+      if (e.button !== 2) return;
+      const endSquare = getSquareFromClientPoint(e.clientX, e.clientY);
+      const startSquare = rightDrag.from;
+      setRightDrag(null);
+      if (!endSquare) return;
+
+      if (endSquare === startSquare) {
+        setUserHighlightsState((prev) => {
+          const current = prev?.key === annotationKey ? prev.value : [];
+          const exists = current.includes(endSquare);
+          const next = exists ? current.filter((s) => s !== endSquare) : [...current, endSquare];
+          return { key: annotationKey, value: next };
+        });
+      } else {
+        setUserArrowsState((prev) => {
+          const current = prev?.key === annotationKey ? prev.value : [];
+          const exists = current.some((a) => a.from === startSquare && a.to === endSquare);
+          const next = exists
+            ? current.filter((a) => !(a.from === startSquare && a.to === endSquare))
+            : [...current, { from: startSquare, to: endSquare, color: USER_ARROW_COLOR }];
+          return { key: annotationKey, value: next };
+        });
+      }
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [rightDrag, getSquareFromClientPoint, annotationKey]);
 
   // Handle piece dragging validity
   const isDraggablePiece = useCallback(
@@ -541,7 +672,12 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
         advantage={topSide === 'w' ? material.whiteAdvantage : material.blackAdvantage}
       />
 
-      <div className="chess-board-wrapper w-full">
+      <div
+        ref={boardWrapperRef}
+        onMouseDownCapture={handleBoardMouseDownCapture}
+        onContextMenu={(e) => e.preventDefault()}
+        className="chess-board-wrapper w-full"
+      >
         <SquareBadgeContext.Provider value={squareBadges}>
           <Chessboard
             id="checkmate-ai-board"
@@ -550,8 +686,6 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
             areArrowsAllowed={false}
             customSquare={CustomSquare as CustomSquareRenderer}
             customSquareStyles={squareStyles}
-            customArrows={boardArrows}
-            customArrowColor="#22c55e"
             customLightSquareStyle={BOARD_COLORS.lightSquareStyle}
             customDarkSquareStyle={BOARD_COLORS.darkSquareStyle}
             customBoardStyle={{
@@ -576,6 +710,36 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
             animationDuration={200}
           />
         </SquareBadgeContext.Provider>
+
+        {renderedArrows.length > 0 && (
+          <svg
+            viewBox="0 0 800 800"
+            className="absolute inset-0 w-full h-full z-30"
+            style={{ pointerEvents: 'none' }}
+            aria-hidden="true"
+            data-testid="board-arrows-svg"
+          >
+            {renderedArrows.map(({ arrow, isPreview }) => {
+              const geom = buildArrowGeometry(arrow.from, arrow.to, boardOrientation);
+              return (
+                <g
+                  key={`${isPreview ? 'preview' : arrow.color}-${arrow.from}-${arrow.to}`}
+                  opacity={isPreview ? 0.55 : 0.84}
+                >
+                  <path
+                    d={geom.shaftPath}
+                    fill="none"
+                    stroke={arrow.color}
+                    strokeWidth={18}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <polygon points={geom.arrowheadPoints} fill={arrow.color} />
+                </g>
+              );
+            })}
+          </svg>
+        )}
       </div>
 
       <CapturedPiecesBar

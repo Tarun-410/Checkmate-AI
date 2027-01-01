@@ -11,17 +11,17 @@ const config: Config = {
     extend: {
       colors: {
         // Checkmate AI design system
-        background: "#080810",
-        surface: "#0f0f1a",
-        elevated: "#14142a",
-        card: "#1a1a2e",
-        border: "rgba(148, 163, 184, 0.1)",
+        background: "#262522",
+        surface: "#32312e",
+        elevated: "#32312e",
+        card: "#32312e",
+        border: "#45433f",
 
         // Accent
         accent: {
-          DEFAULT: "#7c3aed",
-          light: "#a855f7",
-          dark: "#6d28d9",
+          DEFAULT: "#527a33",
+          light: "#5e8b3b",
+          dark: "#44672a",
         },
         cyan: {
           DEFAULT: "#06b6d4",
@@ -32,17 +32,17 @@ const config: Config = {
         blunder: "#ef4444",
         mistake: "#f97316",
         inaccuracy: "#eab308",
-        good: "#22c55e",
-        brilliant: "#06b6d4",
+        good: "#527a33",
+        brilliant: "#26c6da",
 
         // Text
-        primary: "#f1f5f9",
-        secondary: "#94a3b8",
-        muted: "#475569",
+        primary: "#ffffff",
+        secondary: "#b4b2ad",
+        muted: "#8a8883",
       },
       fontFamily: {
         sans: ["Inter", "system-ui", "sans-serif"],
-        mono: ["JetBrains Mono", "Fira Code", "monospace"],
+        mono: ["Inter", "system-ui", "sans-serif"],
       },
       backgroundImage: {
         "gradient-hero": "linear-gradient(135deg, #7c3aed 0%, #06b6d4 100%)",
