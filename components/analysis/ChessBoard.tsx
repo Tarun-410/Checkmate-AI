@@ -4,7 +4,6 @@ import {
   useState,
   useMemo,
   useCallback,
-  useEffect,
   createContext,
   useContext,
   forwardRef,
@@ -140,28 +139,33 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
     boardFlipped,
   });
 
-  const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
-  const [draggedSquare, setDraggedSquare] = useState<Square | null>(null);
-  const [pendingPromotion, setPendingPromotion] = useState<{ from: Square; to: Square } | null>(
-    null
-  );
+  // Keyed state resets selection/drag/promotion automatically on move, restart, navigation, or mode change
+  const boardStateKey = `${gameMode}:${playOpponent}:${playerColor}:${liveGameStarted}:${liveBotThinking}:${liveGameResult?.pgnResult ?? ''}:${liveCurrentFen}:${currentMoveIndex}:${liveGameId}`;
 
-  // Clear selection/promotion state on move, restart, navigation, or mode change
-  useEffect(() => {
-    setSelectedSquare(null);
-    setDraggedSquare(null);
-    setPendingPromotion(null);
-  }, [
-    gameMode,
-    playOpponent,
-    playerColor,
-    liveGameStarted,
-    liveBotThinking,
-    liveGameResult,
-    liveCurrentFen,
-    currentMoveIndex,
-    liveGameId,
-  ]);
+  const [selectedState, setSelectedState] = useState<{ key: string; value: Square } | null>(null);
+  const [draggedState, setDraggedState] = useState<{ key: string; value: Square } | null>(null);
+  const [promotionState, setPromotionState] = useState<{
+    key: string;
+    value: { from: Square; to: Square };
+  } | null>(null);
+
+  const selectedSquare = selectedState?.key === boardStateKey ? selectedState.value : null;
+  const draggedSquare = draggedState?.key === boardStateKey ? draggedState.value : null;
+  const pendingPromotion = promotionState?.key === boardStateKey ? promotionState.value : null;
+
+  const setSelectedSquare = useCallback(
+    (value: Square | null) => setSelectedState(value ? { key: boardStateKey, value } : null),
+    [boardStateKey]
+  );
+  const setDraggedSquare = useCallback(
+    (value: Square | null) => setDraggedState(value ? { key: boardStateKey, value } : null),
+    [boardStateKey]
+  );
+  const setPendingPromotion = useCallback(
+    (value: { from: Square; to: Square } | null) =>
+      setPromotionState(value ? { key: boardStateKey, value } : null),
+    [boardStateKey]
+  );
 
   // Derive board FEN
   const boardFen = useMemo(() => {
@@ -342,16 +346,19 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
     []
   );
 
-  const onPieceDragBegin = useCallback((piece: string, sourceSquare: Square) => {
-    const chess = getPlayableChess();
-    if (!chess || !piece.startsWith(chess.turn())) return;
-    setSelectedSquare(null);
-    setDraggedSquare(sourceSquare);
-  }, []);
+  const onPieceDragBegin = useCallback(
+    (piece: string, sourceSquare: Square) => {
+      const chess = getPlayableChess();
+      if (!chess || !piece.startsWith(chess.turn())) return;
+      setSelectedSquare(null);
+      setDraggedSquare(sourceSquare);
+    },
+    [setSelectedSquare, setDraggedSquare]
+  );
 
   const onPieceDragEnd = useCallback(() => {
     setDraggedSquare(null);
-  }, []);
+  }, [setDraggedSquare]);
 
   const onPromotionCheck = useCallback(
     (sourceSquare: Square, targetSquare: Square, piece: string) => {
@@ -370,7 +377,7 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
       }
       return isPromo;
     },
-    []
+    [setPendingPromotion, setDraggedSquare, setSelectedSquare]
   );
 
   const onPromotionPieceSelect = useCallback(
@@ -399,7 +406,7 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
         return false;
       }
     },
-    [pendingPromotion, onLiveMove]
+    [pendingPromotion, onLiveMove, setPendingPromotion, setSelectedSquare, setDraggedSquare]
   );
 
   const onSquareClick = useCallback(
@@ -439,7 +446,7 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
         setSelectedSquare(null);
       }
     },
-    [selectedSquare, onLiveMove]
+    [selectedSquare, onLiveMove, setPendingPromotion, setSelectedSquare]
   );
 
   // The board's built-in picker passes the chosen promotion piece (e.g. "wN")
@@ -464,7 +471,7 @@ export function ChessBoardComponent({ onLiveMove, showSuggestions = true }: Ches
         return false; // illegal move
       }
     },
-    [onLiveMove]
+    [onLiveMove, setDraggedSquare, setSelectedSquare]
   );
 
   // Derive verbose chess.js history for the reviewed PGN (supports custom starting FENs)

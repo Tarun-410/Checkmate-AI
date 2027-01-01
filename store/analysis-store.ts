@@ -23,6 +23,8 @@ import type {
   LiveGameResult,
 } from '@/types';
 
+export type AnalysisTab = 'input' | 'moves' | 'mistakes' | 'coach' | 'play';
+
 interface AnalysisState {
   // PGN Input
   pgn: string;
@@ -54,6 +56,8 @@ interface AnalysisState {
   clearCoachMessages: () => void;
 
   // Game Mode: 'review' (Upload PGN / Post-Game Review) or 'play' (Live Play)
+  activeTab: AnalysisTab;
+  setActiveTab: (tab: AnalysisTab) => void;
   gameMode: 'review' | 'play';
   setGameMode: (mode: 'review' | 'play') => void;
   boardFlipped: boolean;
@@ -142,6 +146,8 @@ export const useAnalysisStore = create<AnalysisState>((set) => ({
   clearCoachMessages: () => set({ coachMessages: [] }),
 
   // Game Mode
+  activeTab: 'input',
+  setActiveTab: (activeTab) => set({ activeTab }),
   gameMode: 'review',
   setGameMode: (gameMode) => set({ gameMode }),
   boardFlipped: false,
@@ -180,6 +186,7 @@ export const useAnalysisStore = create<AnalysisState>((set) => ({
 
   restoreLiveGame: (rebuilt, detectedResult = null) =>
     set((s) => ({
+      activeTab: 'play',
       gameMode: 'play',
       playOpponent: rebuilt.saved.playOpponent,
       playColorChoice: rebuilt.saved.playColorChoice,

@@ -9,7 +9,7 @@ import { MistakeList } from '@/components/analysis/MistakeCard';
 import { GameReviewPanel } from '@/components/analysis/GameReviewPanel';
 import { PGNInput } from '@/components/analysis/PGNInput';
 import { CoachingChat } from '@/components/coaching/CoachingChat';
-import { useAnalysisStore } from '@/store/analysis-store';
+import { useAnalysisStore, type AnalysisTab } from '@/store/analysis-store';
 import { Chess } from 'chess.js';
 import {
   useLivePlay,
@@ -51,7 +51,7 @@ import {
   ArrowUpDown,
 } from 'lucide-react';
 
-type ActiveTab = 'input' | 'moves' | 'mistakes' | 'coach' | 'play';
+type ActiveTab = AnalysisTab;
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -64,6 +64,8 @@ export default function AnalysisPage() {
     reset,
     gameMode,
     setGameMode,
+    activeTab,
+    setActiveTab,
     boardFlipped,
     toggleBoardFlipped,
     playOpponent,
@@ -89,7 +91,6 @@ export default function AnalysisPage() {
     setPgn,
   } = useAnalysisStore();
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>('input');
   const [isAutoPlaying, setIsAutoPlaying] = useState(false);
   const restoredLiveRef = useRef(false);
 
@@ -119,7 +120,6 @@ export default function AnalysisPage() {
 
     const detected = rebuilt.saved.result ?? detectGameResult(rebuilt.chess);
     restoreLiveGame(rebuilt, detected);
-    setActiveTab('play');
 
     const botSide = rebuilt.saved.playerColor === 'w' ? 'b' : 'w';
     if (
@@ -189,27 +189,25 @@ export default function AnalysisPage() {
     !isLiveGameOver;
   const navLocked = gameMode === 'play' && liveBotThinking;
 
+  const effectiveAutoPlaying =
+    isAutoPlaying &&
+    gameMode === 'review' &&
+    Boolean(analysisResult) &&
+    !isAnalyzing &&
+    currentMoveIndex < (analysisResult?.moves.length ?? 0) - 1;
+
   // Autoplay interval in review mode
   useEffect(() => {
-    if (!isAutoPlaying || gameMode !== 'review' || !analysisResult || isAnalyzing) {
-      return;
-    }
-    if (currentMoveIndex >= analysisResult.moves.length - 1) {
-      setIsAutoPlaying(false);
-      return;
-    }
+    if (!effectiveAutoPlaying || !analysisResult) return;
+    const nextIndex = currentMoveIndex + 1;
     const timer = setTimeout(() => {
-      setCurrentMoveIndex(currentMoveIndex + 1);
+      setCurrentMoveIndex(nextIndex);
+      if (nextIndex >= analysisResult.moves.length - 1) {
+        setIsAutoPlaying(false);
+      }
     }, 1500);
     return () => clearTimeout(timer);
-  }, [isAutoPlaying, gameMode, analysisResult, isAnalyzing, currentMoveIndex, setCurrentMoveIndex]);
-
-  // Stop autoplay if leaving review mode or clearing analysis
-  useEffect(() => {
-    if (gameMode !== 'review' || !analysisResult || isAnalyzing) {
-      setIsAutoPlaying(false);
-    }
-  }, [gameMode, analysisResult, isAnalyzing]);
+  }, [effectiveAutoPlaying, analysisResult, currentMoveIndex, setCurrentMoveIndex]);
 
   // Feed pre-computed mistake/miss explanations into Coach chat on step/autoplay without extra AI calls
   useEffect(() => {
@@ -278,7 +276,7 @@ export default function AnalysisPage() {
 
   const toggleAutoPlay = () => {
     if (gameMode !== 'review' || !analysisResult || isAnalyzing) return;
-    if (isAutoPlaying) {
+    if (effectiveAutoPlaying) {
       setIsAutoPlaying(false);
       return;
     }
@@ -491,13 +489,13 @@ export default function AnalysisPage() {
                       type="button"
                       onClick={toggleAutoPlay}
                       className={`flex items-center gap-1.5 px-3 py-2.5 rounded-lg border text-xs font-semibold transition-all ${
-                        isAutoPlaying
+                        effectiveAutoPlaying
                           ? 'bg-[rgba(124,58,237,0.2)] border-[rgba(124,58,237,0.45)] text-[#c084fc]'
                           : 'bg-[rgba(15,15,26,0.8)] border-[rgba(148,163,184,0.08)] text-[#94a3b8] hover:text-white hover:border-[rgba(148,163,184,0.2)]'
                       }`}
-                      title={isAutoPlaying ? 'Pause autoplay' : 'Autoplay moves'}
+                      title={effectiveAutoPlaying ? 'Pause autoplay' : 'Autoplay moves'}
                     >
-                      {isAutoPlaying ? (
+                      {effectiveAutoPlaying ? (
                         <>
                           <Pause className="w-3.5 h-3.5" />
                           Pause

@@ -29,7 +29,7 @@ export async function POST(req: NextRequest) {
       return jsonError('Please sign in to chat with the AI coach.', 401);
     }
 
-    const supabase = createServerClient();
+    const supabase = await createServerClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
