@@ -3,6 +3,14 @@
 // ============================================================
 import { create } from 'zustand';
 import { Chess } from 'chess.js';
+import {
+  DEFAULT_COACH_DIFFICULTY,
+  type CoachDifficultyId,
+} from '@/lib/chess/coach-difficulty';
+import {
+  clearSavedLiveGame,
+  type RebuiltLiveGame,
+} from '@/lib/chess/live-game-storage';
 import type {
   AnalysisResult,
   GameMistake,
@@ -54,6 +62,8 @@ interface AnalysisState {
   setPlayOpponent: (opponent: PlayOpponent) => void;
   playColorChoice: PlayerColorChoice;
   setPlayColorChoice: (choice: PlayerColorChoice) => void;
+  coachDifficulty: CoachDifficultyId;
+  setCoachDifficulty: (difficulty: CoachDifficultyId) => void;
   playerColor: PlayerColor;
   liveGameStarted: boolean;
   setLiveGameStarted: (v: boolean) => void;
@@ -67,6 +77,7 @@ interface AnalysisState {
 
   setLiveCurrentFen: (fen: string) => void;
   resetLiveGame: (opponent?: PlayOpponent, colorChoice?: PlayerColorChoice) => void;
+  restoreLiveGame: (rebuilt: RebuiltLiveGame, detectedResult?: LiveGameResult | null) => void;
 
   // Reset everything
   reset: () => void;
@@ -137,12 +148,15 @@ export const useAnalysisStore = create<AnalysisState>((set) => ({
   setPlayOpponent: (playOpponent) => set({ playOpponent }),
   playColorChoice: 'white',
   setPlayColorChoice: (playColorChoice) => set({ playColorChoice }),
+  coachDifficulty: DEFAULT_COACH_DIFFICULTY,
+  setCoachDifficulty: (coachDifficulty) => set({ coachDifficulty }),
   playerColor: 'w',
   ...createFreshLiveGame(),
   liveGameId: 0,
   setLiveGameStarted: (liveGameStarted) => set({ liveGameStarted }),
   setLiveCurrentFen: (liveCurrentFen) => set({ liveCurrentFen }),
-  resetLiveGame: (opponent, colorChoice) =>
+  resetLiveGame: (opponent, colorChoice) => {
+    clearSavedLiveGame();
     set((s) => {
       const nextOpponent = opponent ?? s.playOpponent;
       const nextChoice = colorChoice ?? s.playColorChoice;
@@ -156,9 +170,29 @@ export const useAnalysisStore = create<AnalysisState>((set) => ({
           nextOpponent === 'coach' && nextColor !== s.playerColor ? false : s.boardFlipped,
         liveGameId: s.liveGameId + 1,
       };
-    }),
+    });
+  },
 
-  reset: () =>
+  restoreLiveGame: (rebuilt, detectedResult = null) =>
+    set((s) => ({
+      gameMode: 'play',
+      playOpponent: rebuilt.saved.playOpponent,
+      playColorChoice: rebuilt.saved.playColorChoice,
+      coachDifficulty: rebuilt.saved.difficulty,
+      playerColor: rebuilt.saved.playerColor,
+      liveGameStarted: true,
+      liveChess: rebuilt.chess,
+      liveMoves: rebuilt.moves,
+      liveCurrentFen: rebuilt.currentFen,
+      currentMoveIndex: rebuilt.moves.length - 1,
+      liveBotThinking: false,
+      livePendingMove: rebuilt.pendingMove,
+      liveGameResult: rebuilt.saved.result ?? detectedResult ?? null,
+      liveGameId: s.liveGameId + 1,
+    })),
+
+  reset: () => {
+    clearSavedLiveGame();
     set((s) => ({
       ...createFreshLiveGame(),
       liveGameId: s.liveGameId + 1,
@@ -171,7 +205,8 @@ export const useAnalysisStore = create<AnalysisState>((set) => ({
       coachMessages: [],
       gameMode: 'review',
       boardFlipped: false,
-    })),
+    }));
+  },
 }));
 
 export function getEffectiveBoardOrientation(state: {

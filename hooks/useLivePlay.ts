@@ -9,13 +9,14 @@ import { useAnalysisStore } from '@/store/analysis-store';
 import { uciToMove } from '@/lib/chess/analyze';
 import { chooseBotMove } from '@/lib/chess/engine';
 import { getCoachDifficultyById, type CoachDifficultyId } from '@/lib/chess/coach-difficulty';
+import { saveLiveGameToStorage } from '@/lib/chess/live-game-storage';
 import type { LiveGameResult, LiveMove } from '@/types';
 
 export function formatDisplayResult(pgnResult: LiveGameResult['pgnResult']): string {
   return pgnResult === '1/2-1/2' ? '½-½' : pgnResult;
 }
 
-function detectGameResult(chess: Chess): LiveGameResult | null {
+export function detectGameResult(chess: Chess): LiveGameResult | null {
   if (!chess.isGameOver()) return null;
 
   if (chess.isCheckmate()) {
@@ -94,9 +95,20 @@ function waitForBotDelay(ms: number, gameId: number): Promise<void> {
   });
 }
 
-export function useLivePlay(difficulty: CoachDifficultyId) {
-  const { rating, skill, depth } = getCoachDifficultyById(difficulty);
+function persistCurrentLiveGame() {
+  const state = useAnalysisStore.getState();
+  if (!state.liveGameStarted) return;
+  saveLiveGameToStorage({
+    pgn: state.liveChess.pgn(),
+    playOpponent: state.playOpponent,
+    playerColor: state.playerColor,
+    playColorChoice: state.playColorChoice,
+    difficulty: state.coachDifficulty,
+    result: state.liveGameResult,
+  });
+}
 
+export function useLivePlay(_difficulty?: CoachDifficultyId) {
   /** Applies a move instantly to the single game history without evaluation or AI calls. */
   const applyMove = useCallback((uci: string): boolean => {
     const state = useAnalysisStore.getState();
@@ -127,6 +139,7 @@ export function useLivePlay(difficulty: CoachDifficultyId) {
         livePendingMove: null,
         liveGameResult: result,
       });
+      persistCurrentLiveGame();
       return true;
     } catch {
       return false;
@@ -143,7 +156,9 @@ export function useLivePlay(difficulty: CoachDifficultyId) {
       liveGameResult,
       playOpponent,
       playerColor,
+      coachDifficulty,
     } = state;
+    const { skill, depth } = getCoachDifficultyById(coachDifficulty);
     const botColor = playerColor === 'w' ? 'b' : 'w';
     if (
       !state.liveGameStarted ||
@@ -178,7 +193,7 @@ export function useLivePlay(difficulty: CoachDifficultyId) {
         useAnalysisStore.setState({ liveBotThinking: false });
       }
     }
-  }, [skill, depth, applyMove]);
+  }, [applyMove]);
 
   /** Applies the player's move and triggers the bot reply only in Play vs Coach mode. */
   const playTurn = useCallback(
@@ -228,6 +243,7 @@ export function useLivePlay(difficulty: CoachDifficultyId) {
       liveBotThinking: false,
       liveGameId: s.liveGameId + 1,
     }));
+    persistCurrentLiveGame();
   }, []);
 
   const agreeDraw = useCallback(() => {
@@ -254,11 +270,13 @@ export function useLivePlay(difficulty: CoachDifficultyId) {
       liveBotThinking: false,
       liveGameId: s.liveGameId + 1,
     }));
+    persistCurrentLiveGame();
   }, []);
 
   const getGamePgn = useCallback(() => {
     const state = useAnalysisStore.getState();
     const chess = state.liveChess;
+    const { rating } = getCoachDifficultyById(state.coachDifficulty);
     if (state.playOpponent === 'friend') {
       chess.setHeader('White', 'White');
       chess.setHeader('Black', 'Black');
@@ -271,7 +289,7 @@ export function useLivePlay(difficulty: CoachDifficultyId) {
     }
     chess.setHeader('Result', state.liveGameResult?.pgnResult ?? '*');
     return chess.pgn();
-  }, [rating]);
+  }, []);
 
   return { playTurn, playBotMove, resignGame, agreeDraw, getGamePgn };
 }

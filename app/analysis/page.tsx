@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, ComponentType, useEffect } from 'react';
+import { useState, useMemo, ComponentType, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ChessBoardComponent } from '@/components/analysis/ChessBoard';
 import { EvaluationBar } from '@/components/analysis/EvaluationBar';
@@ -14,15 +14,16 @@ import { Chess } from 'chess.js';
 import {
   useLivePlay,
   cancelPendingBotMove,
+  detectGameResult,
   formatDisplayResult,
 } from '@/hooks/useLivePlay';
 import { useGameAnalysis } from '@/hooks/useGameAnalysis';
 import { formatEval } from '@/lib/chess/mistake-detector';
 import {
   COACH_DIFFICULTIES,
-  DEFAULT_COACH_DIFFICULTY,
   getCoachDifficultyById,
 } from '@/lib/chess/coach-difficulty';
+import { loadSavedLiveGame } from '@/lib/chess/live-game-storage';
 import {
   MoveRatingBadge,
   RATING_META,
@@ -68,6 +69,8 @@ export default function AnalysisPage() {
     setPlayOpponent,
     playColorChoice,
     setPlayColorChoice,
+    coachDifficulty,
+    setCoachDifficulty,
     playerColor,
     liveCurrentFen,
     setLiveCurrentFen,
@@ -75,6 +78,7 @@ export default function AnalysisPage() {
     liveBotThinking,
     liveGameResult,
     resetLiveGame,
+    restoreLiveGame,
     liveGameStarted,
     setLiveGameStarted,
     analysisProgress,
@@ -83,8 +87,8 @@ export default function AnalysisPage() {
   } = useAnalysisStore();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('input');
-  const [coachDifficulty, setCoachDifficulty] = useState(DEFAULT_COACH_DIFFICULTY);
   const [isAutoPlaying, setIsAutoPlaying] = useState(false);
+  const restoredLiveRef = useRef(false);
 
   const coachRating = getCoachDifficultyById(coachDifficulty).rating;
   const { playTurn, playBotMove, resignGame, agreeDraw, getGamePgn } =
@@ -100,6 +104,30 @@ export default function AnalysisPage() {
       .then((data) => data?.game && setPgn(data.game.pgn))
       .catch(() => undefined);
   }, [setPgn]);
+
+  // Restore saved live game after reload (unless opening a saved game from Dashboard)
+  useEffect(() => {
+    if (restoredLiveRef.current) return;
+    restoredLiveRef.current = true;
+    if (new URLSearchParams(window.location.search).has('game')) return;
+
+    const rebuilt = loadSavedLiveGame();
+    if (!rebuilt) return;
+
+    const detected = rebuilt.saved.result ?? detectGameResult(rebuilt.chess);
+    restoreLiveGame(rebuilt, detected);
+    setActiveTab('play');
+
+    const botSide = rebuilt.saved.playerColor === 'w' ? 'b' : 'w';
+    if (
+      rebuilt.saved.playOpponent === 'coach' &&
+      !detected &&
+      !rebuilt.chess.isGameOver() &&
+      rebuilt.chess.turn() === botSide
+    ) {
+      playBotMove();
+    }
+  }, [restoreLiveGame, playBotMove]);
 
   // Dynamic moves helper based on gameMode
   const moves = useMemo(() => {
