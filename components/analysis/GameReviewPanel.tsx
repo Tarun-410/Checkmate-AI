@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useMemo, useState, type MouseEvent } from 'react';
 import { Brain, ChevronDown, ChevronUp, Play } from 'lucide-react';
 import { useAnalysisStore } from '@/store/analysis-store';
@@ -400,13 +401,31 @@ export function GameReviewPanel({
       </div>
 
       {/* Coach Message above the graph */}
-      <div className="px-3.5 sm:px-4 py-3 flex items-start gap-2.5 bg-[#151722]">
-        <div className="w-6 h-6 rounded-md bg-[rgba(6,182,212,0.14)] border border-[rgba(6,182,212,0.28)] flex items-center justify-center flex-shrink-0 mt-0.5">
-          <Brain className="w-3.5 h-3.5 text-[#22d3ee]" />
+      <div className="px-3.5 sm:px-4 py-3 bg-[#151722] space-y-2">
+        <div className="flex items-start gap-2.5">
+          <div className="w-6 h-6 rounded-md bg-[rgba(6,182,212,0.14)] border border-[rgba(6,182,212,0.28)] flex items-center justify-center flex-shrink-0 mt-0.5">
+            <Brain className="w-3.5 h-3.5 text-[#22d3ee]" />
+          </div>
+          <p className="text-xs text-[#cbd5e1] leading-relaxed" data-testid="review-coach-summary">
+            {coachSummary}
+          </p>
         </div>
-        <p className="text-xs text-[#cbd5e1] leading-relaxed" data-testid="review-coach-summary">
-          {coachSummary}
-        </p>
+        {analysisResult.aiNotice && (
+          <div
+            role="status"
+            className="px-3 py-2 rounded-lg border border-[rgba(6,182,212,0.25)] bg-[rgba(6,182,212,0.08)] flex items-center justify-between gap-2 text-[11px] text-[#cbd5e1]"
+          >
+            <span>{analysisResult.aiNotice.message}</span>
+            {analysisResult.aiNotice.kind === 'auth_required' && (
+              <Link
+                href="/login"
+                className="px-2 py-0.5 rounded bg-[#7c3aed] hover:bg-[#6d28d9] text-white font-semibold whitespace-nowrap transition-colors"
+              >
+                Sign in
+              </Link>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 1. Evaluation Graph */}

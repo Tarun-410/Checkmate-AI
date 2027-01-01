@@ -22,18 +22,41 @@ async function explain(
   playerRating?: number,
   gameType?: AnalysisGameType,
   playerColor?: PlayerColor
-): Promise<string[]> {
-  if (mistakes.length === 0) return [];
+): Promise<{
+  explanations: string[];
+  aiNotice?: AnalysisResult['aiNotice'];
+}> {
+  if (mistakes.length === 0) return { explanations: [] };
   try {
     const response = await fetch('/api/analyze', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mistakes, playerRating, gameType, playerColor }),
     });
-    if (!response.ok) return [];
-    return (await response.json()).explanations ?? [];
+    if (response.status === 401) {
+      return {
+        explanations: [],
+        aiNotice: {
+          kind: 'auth_required',
+          message:
+            'Stockfish engine analysis is ready. Sign in to unlock AI Coach explanations for these moves.',
+        },
+      };
+    }
+    if (response.status === 429) {
+      return {
+        explanations: [],
+        aiNotice: {
+          kind: 'rate_limited',
+          message:
+            'Stockfish engine analysis is ready. AI explanation rate limit reached — please wait a moment before requesting more AI explanations.',
+        },
+      };
+    }
+    if (!response.ok) return { explanations: [] };
+    return { explanations: (await response.json()).explanations ?? [] };
   } catch {
-    return []; // the engine analysis is still worth showing
+    return { explanations: [] }; // the engine analysis is still worth showing
   }
 }
 
@@ -81,7 +104,12 @@ export function useGameAnalysis() {
       }
 
       const found = extractMistakes(moves);
-      const explanations = await explain(found, playerRating, gameType, playerColor);
+      const { explanations, aiNotice } = await explain(
+        found,
+        playerRating,
+        gameType,
+        playerColor
+      );
       if (stale()) return;
 
       const mySide = playerColor === 'b' ? 'Black' : 'White';
@@ -123,6 +151,7 @@ export function useGameAnalysis() {
         blackEstimatedRating: estimateSideRating(moves, 'b', ratings),
         gameType,
         playerColor: gameType === 'coach' ? playerColor : undefined,
+        aiNotice,
         pgn,
       };
       store.setAnalysisResult(result);

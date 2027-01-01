@@ -130,6 +130,74 @@ CREATE POLICY "Users can update own coaching sessions" ON public.coaching_sessio
   FOR UPDATE USING (auth.uid() = user_id);
 
 -- ============================================================
+-- AI Route Rate Limits (per-user sliding fixed windows)
+-- ============================================================
+CREATE TABLE IF NOT EXISTS public.ai_rate_limits (
+  user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE NOT NULL,
+  route TEXT NOT NULL,
+  window_seconds INTEGER NOT NULL,
+  window_start TIMESTAMPTZ NOT NULL,
+  request_count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, route, window_seconds)
+);
+
+ALTER TABLE public.ai_rate_limits ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Users can view own rate limits" ON public.ai_rate_limits
+  FOR SELECT USING (auth.uid() = user_id);
+
+CREATE OR REPLACE FUNCTION public.consume_ai_rate_limit(
+  p_route TEXT,
+  p_window_seconds INTEGER,
+  p_max_requests INTEGER
+)
+RETURNS TABLE(allowed BOOLEAN, remaining INTEGER, retry_after INTEGER)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_user_id UUID := auth.uid();
+  v_now TIMESTAMPTZ := NOW();
+  v_window_start TIMESTAMPTZ;
+  v_count INTEGER;
+  v_retry INTEGER;
+BEGIN
+  IF v_user_id IS NULL THEN
+    RETURN QUERY SELECT FALSE, 0, p_window_seconds;
+    RETURN;
+  END IF;
+
+  INSERT INTO public.ai_rate_limits (user_id, route, window_seconds, window_start, request_count)
+  VALUES (v_user_id, p_route, p_window_seconds, v_now, 1)
+  ON CONFLICT (user_id, route, window_seconds) DO UPDATE
+    SET request_count = CASE
+          WHEN ai_rate_limits.window_start + make_interval(secs => p_window_seconds) <= v_now
+            THEN 1
+          ELSE LEAST(ai_rate_limits.request_count + 1, p_max_requests + 1)
+        END,
+        window_start = CASE
+          WHEN ai_rate_limits.window_start + make_interval(secs => p_window_seconds) <= v_now
+            THEN v_now
+          ELSE ai_rate_limits.window_start
+        END
+  RETURNING ai_rate_limits.window_start, ai_rate_limits.request_count
+  INTO v_window_start, v_count;
+
+  v_retry := GREATEST(
+    1,
+    CEIL(EXTRACT(EPOCH FROM (v_window_start + make_interval(secs => p_window_seconds) - v_now)))::INTEGER
+  );
+
+  IF v_count > p_max_requests THEN
+    RETURN QUERY SELECT FALSE, 0, v_retry;
+  ELSE
+    RETURN QUERY SELECT TRUE, GREATEST(0, p_max_requests - v_count), v_retry;
+  END IF;
+END;
+$$;
+
+-- ============================================================
 -- Indexes for performance
 -- ============================================================
 CREATE INDEX IF NOT EXISTS idx_analyzed_games_user_id ON public.analyzed_games(user_id);

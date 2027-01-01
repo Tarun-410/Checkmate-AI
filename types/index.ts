@@ -138,6 +138,10 @@ export interface AnalysisResult {
   blackEstimatedRating?: number | null;
   gameType?: AnalysisGameType;
   playerColor?: PlayerColor;
+  aiNotice?: {
+    kind: 'auth_required' | 'rate_limited';
+    message: string;
+  };
   pgn?: string;
   gameId?: string;
 }

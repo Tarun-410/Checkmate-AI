@@ -26,4 +26,6 @@ export async function middleware(req: NextRequest) {
   return data.user ? res : toLogin();
 }
 
-export const config = { matcher: ['/dashboard/:path*', '/api/games/:path*'] };
+export const config = {
+  matcher: ['/dashboard/:path*', '/api/games/:path*', '/api/coach/:path*', '/api/analyze/:path*'],
+};

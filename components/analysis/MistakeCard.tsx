@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAnalysisStore } from '@/store/analysis-store';
 import type { GameMistake, MistakeType } from '@/types';
@@ -252,6 +253,24 @@ export function MistakeList() {
 
   return (
     <div className="space-y-3">
+      {analysisResult.aiNotice && (
+        <div
+          role="status"
+          data-testid="ai-auth-notice"
+          className="px-3.5 py-2.5 rounded-xl border border-[rgba(6,182,212,0.28)] bg-[rgba(6,182,212,0.08)] flex items-center justify-between gap-3 text-xs text-[#cbd5e1]"
+        >
+          <span>{analysisResult.aiNotice.message}</span>
+          {analysisResult.aiNotice.kind === 'auth_required' && (
+            <Link
+              href="/login"
+              className="px-2.5 py-1 rounded-lg bg-[#7c3aed] hover:bg-[#6d28d9] text-white font-semibold whitespace-nowrap transition-colors"
+            >
+              Sign in
+            </Link>
+          )}
+        </div>
+      )}
+
       {/* Summary row */}
       <div className="grid grid-cols-5 gap-1.5 p-3 rounded-xl bg-[rgba(8,8,16,0.6)] border border-[rgba(148,163,184,0.08)]">
         <div className="text-center">

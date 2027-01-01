@@ -3,21 +3,103 @@
 // Streaming AI coaching chat endpoint using Server-Sent Events
 // ============================================================
 import { NextRequest } from 'next/server';
+import { createServerClient } from '@/lib/supabase/server';
 import { streamCoachingResponse, isAiConfigured } from '@/lib/ai/coaching-pipeline';
-import type { CoachRequest } from '@/types';
+import { enforceUserRateLimit } from '@/lib/rate-limit';
+import { readJsonBodyWithLimit } from '@/lib/request-body';
+import type { CoachRequest, CoachingMessage } from '@/types';
+
+const MAX_BODY_BYTES = 32 * 1024;
+const MAX_MESSAGE_CHARS = 1500;
+const MAX_HISTORY_ITEMS = 20;
+const MAX_HISTORY_CONTENT_CHARS = 4000;
+const MAX_FEN_CHARS = 100;
+const MAX_MOVE_CONTEXT_CHARS = 500;
+
+function jsonError(error: string, status: number, extraHeaders?: Record<string, string>) {
+  return new Response(JSON.stringify({ error }), {
+    status,
+    headers: { 'Content-Type': 'application/json', ...extraHeaders },
+  });
+}
 
 export async function POST(req: NextRequest) {
   try {
-    const body: CoachRequest = await req.json();
-    const { message, playerRating, currentFen, currentMoveContext, sessionHistory, gameContext } =
-      body;
-
-    if (!message?.trim()) {
-      return new Response(JSON.stringify({ error: 'Message required' }), {
-        status: 400,
-        headers: { 'Content-Type': 'application/json' },
-      });
+    if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
+      return jsonError('Please sign in to chat with the AI coach.', 401);
     }
+
+    const supabase = createServerClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user) {
+      return jsonError('Please sign in to chat with the AI coach.', 401);
+    }
+
+    const parsedBody = await readJsonBodyWithLimit(req, MAX_BODY_BYTES);
+    if (!parsedBody.ok) {
+      return jsonError(parsedBody.error, parsedBody.status);
+    }
+
+    const body = parsedBody.data as Partial<CoachRequest>;
+    const rawMessage = body?.message;
+    if (typeof rawMessage !== 'string' || !rawMessage.trim()) {
+      return jsonError('Message required', 400);
+    }
+    const message = rawMessage.trim();
+    if (message.length > MAX_MESSAGE_CHARS) {
+      return jsonError(`Message exceeds the ${MAX_MESSAGE_CHARS} character limit.`, 400);
+    }
+
+    if (body.currentFen !== undefined && (typeof body.currentFen !== 'string' || body.currentFen.length > MAX_FEN_CHARS)) {
+      return jsonError('Invalid currentFen.', 400);
+    }
+    if (
+      body.currentMoveContext !== undefined &&
+      (typeof body.currentMoveContext !== 'string' ||
+        body.currentMoveContext.length > MAX_MOVE_CONTEXT_CHARS)
+    ) {
+      return jsonError('Invalid currentMoveContext.', 400);
+    }
+
+    let sanitizedHistory: CoachingMessage[] | undefined;
+    if (body.sessionHistory !== undefined) {
+      if (!Array.isArray(body.sessionHistory) || body.sessionHistory.length > MAX_HISTORY_ITEMS) {
+        return jsonError(`History cannot exceed ${MAX_HISTORY_ITEMS} messages.`, 400);
+      }
+      for (const item of body.sessionHistory) {
+        if (
+          typeof item !== 'object' ||
+          item === null ||
+          (item.role !== 'user' && item.role !== 'assistant') ||
+          typeof item.content !== 'string' ||
+          item.content.length > MAX_HISTORY_CONTENT_CHARS
+        ) {
+          return jsonError('Invalid or oversized history message.', 400);
+        }
+      }
+      sanitizedHistory = body.sessionHistory;
+    }
+
+    const rateLimit = await enforceUserRateLimit(supabase, user.id, '/api/coach');
+    if (!rateLimit.allowed) {
+      return jsonError(
+        'Too many coaching requests. Please wait a moment before trying again.',
+        429,
+        { 'Retry-After': String(rateLimit.retryAfterSeconds) }
+      );
+    }
+
+    const playerRating =
+      typeof body.playerRating === 'number' &&
+      Number.isFinite(body.playerRating) &&
+      body.playerRating >= 100 &&
+      body.playerRating <= 3500
+        ? body.playerRating
+        : undefined;
+    const { currentFen, currentMoveContext, gameContext } = body;
 
     // If no AI key configured, return a helpful demo response
     if (!isAiConfigured) {
@@ -63,7 +145,7 @@ export async function POST(req: NextRequest) {
       playerRating,
       currentFen,
       currentMoveContext,
-      sessionHistory,
+      sessionHistory: sanitizedHistory,
       gameContext,
     });
 
