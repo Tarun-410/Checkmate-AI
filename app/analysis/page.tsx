@@ -23,6 +23,7 @@ import {
   COACH_DIFFICULTIES,
   getCoachDifficultyById,
 } from '@/lib/chess/coach-difficulty';
+import { ANALYSIS_DEPTHS } from '@/lib/chess/engine';
 import { loadSavedLiveGame } from '@/lib/chess/live-game-storage';
 import {
   MoveRatingBadge,
@@ -81,6 +82,8 @@ export default function AnalysisPage() {
     restoreLiveGame,
     liveGameStarted,
     setLiveGameStarted,
+    analysisDepthMode,
+    setAnalysisDepthMode,
     analysisProgress,
     analysisError,
     setPgn,
@@ -314,7 +317,8 @@ export default function AnalysisPage() {
       pgn,
       playOpponent === 'coach' ? coachRating : undefined,
       playOpponent,
-      playOpponent === 'coach' ? playerColor : 'w'
+      playOpponent === 'coach' ? playerColor : 'w',
+      analysisDepthMode
     );
   };
 
@@ -859,6 +863,35 @@ export default function AnalysisPage() {
                                   {formatDisplayResult(liveGameResult.pgnResult)}
                                 </span>
                               </div>
+
+                              {liveMoves.length > 0 && (
+                                <div className="grid grid-cols-2 gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setAnalysisDepthMode('fast')}
+                                    aria-pressed={analysisDepthMode === 'fast'}
+                                    className={`py-1.5 px-2.5 rounded-lg border text-[11px] font-semibold transition-all ${
+                                      analysisDepthMode === 'fast'
+                                        ? 'bg-[rgba(6,182,212,0.16)] border-[rgba(6,182,212,0.45)] text-[#22d3ee]'
+                                        : 'bg-[rgba(8,8,16,0.7)] border-[rgba(148,163,184,0.12)] text-[#94a3b8]'
+                                    }`}
+                                  >
+                                    Fast (Depth {ANALYSIS_DEPTHS.fast})
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setAnalysisDepthMode('deep')}
+                                    aria-pressed={analysisDepthMode === 'deep'}
+                                    className={`py-1.5 px-2.5 rounded-lg border text-[11px] font-semibold transition-all ${
+                                      analysisDepthMode === 'deep'
+                                        ? 'bg-[rgba(124,58,237,0.18)] border-[rgba(124,58,237,0.45)] text-[#c084fc]'
+                                        : 'bg-[rgba(8,8,16,0.7)] border-[rgba(148,163,184,0.12)] text-[#94a3b8]'
+                                    }`}
+                                  >
+                                    Deep (Depth {ANALYSIS_DEPTHS.deep})
+                                  </button>
+                                </div>
+                              )}
 
                               <div className="flex items-center gap-2">
                                 {liveMoves.length > 0 && (

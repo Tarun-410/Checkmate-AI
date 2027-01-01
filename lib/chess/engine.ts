@@ -1,8 +1,13 @@
 // Browser-side Stockfish (Web Worker, UCI protocol).
 import { Chess } from 'chess.js';
+import type { AnalysisDepthMode } from '@/types';
 
 export const MATE_SCORE = 10000;
-export const ANALYSIS_DEPTH = 14;
+export const ANALYSIS_DEPTHS: Record<AnalysisDepthMode, number> = {
+  fast: 8,
+  deep: 14,
+};
+export const ANALYSIS_DEPTH = ANALYSIS_DEPTHS.deep;
 
 export interface Evaluation {
   score: number; // centipawns from White's perspective; mate is ±(MATE_SCORE - moves)
@@ -13,7 +18,10 @@ export interface Evaluation {
 
 let worker: Worker | null = null;
 let queue: Promise<unknown> = Promise.resolve();
-const cache = new Map<string, Evaluation>();
+const cache: Record<AnalysisDepthMode, Map<string, Evaluation>> = {
+  fast: new Map<string, Evaluation>(),
+  deep: new Map<string, Evaluation>(),
+};
 
 function getWorker(): Worker {
   if (!worker) {
@@ -84,8 +92,11 @@ function enqueue<T>(task: () => Promise<T>): Promise<T> {
   return result;
 }
 
-/** Full-strength MultiPV 2 evaluation. Cached, so a position never changes its score. */
-export async function evaluatePosition(fen: string): Promise<Evaluation> {
+/** MultiPV 2 evaluation at the chosen depth mode ('fast' = 8, 'deep' = 14), cached separately per mode. */
+export async function evaluatePosition(
+  fen: string,
+  mode: AnalysisDepthMode = 'deep'
+): Promise<Evaluation> {
   const chess = new Chess(fen);
   if (chess.isCheckmate()) {
     return {
@@ -104,10 +115,12 @@ export async function evaluatePosition(fen: string): Promise<Evaluation> {
     };
   }
 
-  const cached = cache.get(fen);
+  const modeCache = cache[mode];
+  const cached = modeCache.get(fen);
   if (cached) return cached;
-  const result = await enqueue(() => search(fen, ANALYSIS_DEPTH, 20, 2));
-  cache.set(fen, result);
+  const depth = ANALYSIS_DEPTHS[mode];
+  const result = await enqueue(() => search(fen, depth, 20, 2));
+  modeCache.set(fen, result);
   return result;
 }
 

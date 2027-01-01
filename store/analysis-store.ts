@@ -12,6 +12,7 @@ import {
   type RebuiltLiveGame,
 } from '@/lib/chess/live-game-storage';
 import type {
+  AnalysisDepthMode,
   AnalysisResult,
   GameMistake,
   CoachingMessage,
@@ -28,6 +29,8 @@ interface AnalysisState {
   setPgn: (pgn: string) => void;
 
   // Analysis state
+  analysisDepthMode: AnalysisDepthMode;
+  setAnalysisDepthMode: (mode: AnalysisDepthMode) => void;
   isAnalyzing: boolean;
   analysisResult: AnalysisResult | null;
   analysisError: string | null;
@@ -106,6 +109,8 @@ export const useAnalysisStore = create<AnalysisState>((set) => ({
   pgn: '',
   setPgn: (pgn) => set({ pgn }),
 
+  analysisDepthMode: 'deep',
+  setAnalysisDepthMode: (analysisDepthMode) => set({ analysisDepthMode }),
   isAnalyzing: false,
   analysisResult: null,
   analysisError: null,

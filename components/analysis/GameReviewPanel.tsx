@@ -387,7 +387,8 @@ export function GameReviewPanel({
         <div className="flex items-center gap-2">
           <h2 className="text-sm font-bold text-[#f1f5f9] tracking-tight">Game Review</h2>
           <span className="text-[11px] font-mono text-[#64748b]">
-            {analysisResult.moves.length} plies
+            {analysisResult.moves.length} plies ·{' '}
+            {analysisResult.analysisDepthMode === 'fast' ? 'Fast' : 'Deep'}
           </span>
         </div>
         <button

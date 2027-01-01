@@ -4,7 +4,8 @@ import { useState } from 'react';
 import { useAnalysisStore } from '@/store/analysis-store';
 import { useGameAnalysis } from '@/hooks/useGameAnalysis';
 import { validatePgn } from '@/lib/chess/pgn-parser';
-import { Upload, FileText, Loader2, Sparkles, X } from 'lucide-react';
+import { ANALYSIS_DEPTHS } from '@/lib/chess/engine';
+import { Upload, FileText, Loader2, Sparkles, X, Zap, Gauge } from 'lucide-react';
 
 // Sample PGN for demo/testing
 const SAMPLE_PGN = `[Event "Opera Game"]
@@ -16,7 +17,8 @@ const SAMPLE_PGN = `[Event "Opera Game"]
 1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6 7. Qb3 Qe7 8. Nc3 c6 9. Bg5 b5 10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7 14. Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8# 1-0`;
 
 export function PGNInput() {
-  const { pgn, setPgn, isAnalyzing } = useAnalysisStore();
+  const { pgn, setPgn, isAnalyzing, analysisDepthMode, setAnalysisDepthMode } =
+    useAnalysisStore();
   const { analyzeGame } = useGameAnalysis();
   const [playerRating, setPlayerRating] = useState<string>('1200');
   const [validationError, setValidationError] = useState('');
@@ -35,7 +37,13 @@ export function PGNInput() {
     }
 
     setValidationError('');
-    await analyzeGame(pgn, playerRating ? parseInt(playerRating) : undefined);
+    await analyzeGame(
+      pgn,
+      playerRating ? parseInt(playerRating) : undefined,
+      'upload',
+      'w',
+      analysisDepthMode
+    );
   };
 
   const handleDrop = (e: React.DragEvent) => {
@@ -128,6 +136,45 @@ export function PGNInput() {
           placeholder="e.g. 1200"
           className="w-full px-4 py-2.5 bg-[rgba(8,8,16,0.8)] border border-[rgba(148,163,184,0.1)] rounded-xl text-[#f1f5f9] text-sm focus:outline-none focus:border-[rgba(124,58,237,0.5)] focus:ring-1 focus:ring-[rgba(124,58,237,0.2)] transition-all"
         />
+      </div>
+
+      {/* Analysis depth selector */}
+      <div>
+        <span className="block text-sm font-medium text-[#94a3b8] mb-1.5">
+          Analysis Depth
+        </span>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            disabled={isAnalyzing}
+            onClick={() => setAnalysisDepthMode('fast')}
+            aria-pressed={analysisDepthMode === 'fast'}
+            data-testid="depth-mode-fast"
+            className={`flex items-center justify-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold transition-all ${
+              analysisDepthMode === 'fast'
+                ? 'bg-[rgba(6,182,212,0.16)] border-[rgba(6,182,212,0.5)] text-[#22d3ee]'
+                : 'bg-[rgba(8,8,16,0.8)] border-[rgba(148,163,184,0.12)] text-[#94a3b8] hover:border-[rgba(148,163,184,0.25)]'
+            }`}
+          >
+            <Zap className="w-3.5 h-3.5" />
+            Fast (Depth {ANALYSIS_DEPTHS.fast})
+          </button>
+          <button
+            type="button"
+            disabled={isAnalyzing}
+            onClick={() => setAnalysisDepthMode('deep')}
+            aria-pressed={analysisDepthMode === 'deep'}
+            data-testid="depth-mode-deep"
+            className={`flex items-center justify-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold transition-all ${
+              analysisDepthMode === 'deep'
+                ? 'bg-[rgba(124,58,237,0.18)] border-[rgba(124,58,237,0.5)] text-[#c084fc]'
+                : 'bg-[rgba(8,8,16,0.8)] border-[rgba(148,163,184,0.12)] text-[#94a3b8] hover:border-[rgba(148,163,184,0.25)]'
+            }`}
+          >
+            <Gauge className="w-3.5 h-3.5" />
+            Deep (Depth {ANALYSIS_DEPTHS.deep})
+          </button>
+        </div>
       </div>
 
       {/* Action buttons */}

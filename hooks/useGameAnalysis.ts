@@ -13,7 +13,13 @@ import {
   calculateAccuracy,
   estimateSideRating,
 } from '@/lib/chess/mistake-detector';
-import type { AnalysisGameType, AnalysisResult, ChessMove, PlayerColor } from '@/types';
+import type {
+  AnalysisDepthMode,
+  AnalysisGameType,
+  AnalysisResult,
+  ChessMove,
+  PlayerColor,
+} from '@/types';
 
 let latestRun = 0;
 
@@ -66,10 +72,12 @@ export function useGameAnalysis() {
       pgn: string,
       playerRating?: number,
       gameType: AnalysisGameType = 'upload',
-      playerColor: PlayerColor = 'w'
+      playerColor: PlayerColor = 'w',
+      depthMode?: AnalysisDepthMode
     ) => {
     const run = ++latestRun;
     const store = useAnalysisStore.getState();
+    const resolvedDepthMode = depthMode ?? store.analysisDepthMode;
     // A newer run, or "New Game", makes this one obsolete
     const stale = () => run !== latestRun || !useAnalysisStore.getState().isAnalyzing;
 
@@ -84,11 +92,11 @@ export function useGameAnalysis() {
       const { positions } = parsed;
       const ratings = extractPgnRatings(pgn);
       const moves: ChessMove[] = [];
-      let before = await evaluatePosition(positions[0].fenBefore);
+      let before = await evaluatePosition(positions[0].fenBefore, resolvedDepthMode);
       for (let i = 0; i < positions.length; i++) {
         const position = positions[i];
         const prevPos = i > 0 ? positions[i - 1] : undefined;
-        const after = await evaluatePosition(position.fen);
+        const after = await evaluatePosition(position.fen, resolvedDepthMode);
         if (stale()) return;
         moves.push(
           buildMove(position.fenBefore, position.uci, before, after, {
@@ -151,6 +159,7 @@ export function useGameAnalysis() {
         blackEstimatedRating: estimateSideRating(moves, 'b', ratings),
         gameType,
         playerColor: gameType === 'coach' ? playerColor : undefined,
+        analysisDepthMode: resolvedDepthMode,
         aiNotice,
         pgn,
       };

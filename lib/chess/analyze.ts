@@ -7,7 +7,7 @@ import {
   MISTAKE_THRESHOLDS,
 } from '@/lib/chess/mistake-detector';
 import { isBookPosition } from '@/lib/chess/opening-book';
-import type { ChessMove, MistakeType } from '@/types';
+import type { AnalysisDepthMode, ChessMove, MistakeType } from '@/types';
 
 const PIECE_VALUES: Record<PieceSymbol, number> = {
   p: 1,
@@ -158,10 +158,14 @@ export function buildMove(
   };
 }
 
-export async function analyzeMove(fenBefore: string, uci: string): Promise<ChessMove> {
+export async function analyzeMove(
+  fenBefore: string,
+  uci: string,
+  depthMode: AnalysisDepthMode = 'deep'
+): Promise<ChessMove> {
   const chess = new Chess(fenBefore);
   chess.move(uciToMove(uci));
-  const before = await evaluatePosition(fenBefore);
-  const after = await evaluatePosition(chess.fen());
+  const before = await evaluatePosition(fenBefore, depthMode);
+  const after = await evaluatePosition(chess.fen(), depthMode);
   return buildMove(fenBefore, uci, before, after);
 }

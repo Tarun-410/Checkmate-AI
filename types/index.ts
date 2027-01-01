@@ -18,6 +18,7 @@ export type PlayOpponent = 'friend' | 'coach';
 export type PlayerColorChoice = 'white' | 'black' | 'random';
 export type PlayerColor = 'w' | 'b';
 export type AnalysisGameType = 'upload' | 'friend' | 'coach';
+export type AnalysisDepthMode = 'fast' | 'deep';
 
 export interface LiveMove {
   moveNumber: number;
@@ -138,6 +139,7 @@ export interface AnalysisResult {
   blackEstimatedRating?: number | null;
   gameType?: AnalysisGameType;
   playerColor?: PlayerColor;
+  analysisDepthMode?: AnalysisDepthMode;
   aiNotice?: {
     kind: 'auth_required' | 'rate_limited';
     message: string;
