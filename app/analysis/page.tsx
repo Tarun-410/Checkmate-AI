@@ -334,9 +334,7 @@ export default function AnalysisPage() {
       icon: AlertTriangle,
       count:
         gameMode !== 'play' && analysisResult
-          ? analysisResult.blunderCount +
-            analysisResult.mistakeCount +
-            analysisResult.inaccuracyCount
+          ? analysisResult.mistakes.length
           : undefined,
     },
     { id: 'coach', label: 'Coach', icon: Brain },

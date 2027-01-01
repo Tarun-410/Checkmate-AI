@@ -55,6 +55,8 @@ export function useCoaching() {
             gameContext: result
               ? {
                   blunderCount: result.blunderCount,
+                  mistakeCount: result.mistakeCount,
+                  missCount: result.missCount ?? 0,
                   inaccuracyCount: result.inaccuracyCount,
                   averageAccuracy: result.averageAccuracy,
                   gameType: result.gameType,

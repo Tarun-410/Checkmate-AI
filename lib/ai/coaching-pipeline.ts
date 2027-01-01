@@ -97,7 +97,11 @@ export async function generateMistakeExplanations(
     .map((m, i) => {
       const lost = Math.abs(m.evalSwing / 100).toFixed(1);
       const side = m.positionFen.split(' ')[1] === 'w' ? 'White' : 'Black';
-      return `${i + 1}. ${side} played ${m.moveSan} on move ${m.moveNumber} (${m.mistakeType}, lost ${lost} pawns). Stockfish preferred ${m.bestMoveSan ?? 'another move'}. FEN before the move: ${m.positionFen}`;
+      const label =
+        m.mistakeType === 'miss'
+          ? 'miss — failed to capitalize on opponent error'
+          : m.mistakeType;
+      return `${i + 1}. ${side} played ${m.moveSan} on move ${m.moveNumber} (${label}, lost ${lost} pawns vs best). Stockfish preferred ${m.bestMoveSan ?? 'another move'}. FEN before the move: ${m.positionFen}`;
     })
     .join('\n');
 
@@ -110,7 +114,7 @@ export async function generateMistakeExplanations(
       ? 'This was a friendly two-player game (White vs Black). Explicitly state whether White or Black made each mistake.'
       : '';
 
-  const prompt = `Explain each of these chess moves in 1-3 encouraging sentences: why it has the stated classification and what was missed. ${focusNote} Only claim tactics you can verify from the FEN.
+  const prompt = `Explain each of these chess moves in 1-3 encouraging sentences: why it has the stated classification (for a "miss", explain what winning/strong tactic or advantage was missed after the opponent's error) and what was missed. ${focusNote} Only claim tactics you can verify from the FEN.
 
 ${list}
 
@@ -152,6 +156,8 @@ export async function streamCoachingResponse(
     sessionHistory?: CoachingMessage[];
     gameContext?: {
       blunderCount: number;
+      mistakeCount?: number;
+      missCount?: number;
       inaccuracyCount: number;
       averageAccuracy: number;
       gameType?: AnalysisGameType;
@@ -172,9 +178,19 @@ export async function streamCoachingResponse(
         : context.gameContext.gameType === 'friend'
         ? ' This was a two-player game (White vs Black); clarify whether White or Black played each move.'
         : '';
+    const extraCounts = [
+      context.gameContext.mistakeCount !== undefined
+        ? `${context.gameContext.mistakeCount} mistakes`
+        : null,
+      context.gameContext.missCount !== undefined && context.gameContext.missCount > 0
+        ? `${context.gameContext.missCount} misses`
+        : null,
+    ]
+      .filter(Boolean)
+      .join(', ');
     messages.push({
       role: 'system',
-      content: `Current game stats: ${context.gameContext.blunderCount} blunders, ${context.gameContext.inaccuracyCount} inaccuracies, ${context.gameContext.averageAccuracy}% accuracy.${modeNote}`,
+      content: `Current game stats: ${context.gameContext.blunderCount} blunders, ${extraCounts ? `${extraCounts}, ` : ''}${context.gameContext.inaccuracyCount} inaccuracies, ${context.gameContext.averageAccuracy}% accuracy.${modeNote}`,
     });
   }
 

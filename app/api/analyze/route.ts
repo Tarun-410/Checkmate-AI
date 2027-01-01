@@ -18,7 +18,7 @@ export async function POST(req: NextRequest) {
         m.moveSan.length <= 12 &&
         typeof m.positionFen === 'string' &&
         m.positionFen.length <= 100 &&
-        ['blunder', 'mistake', 'inaccuracy'].includes(m.mistakeType) &&
+        ['blunder', 'mistake', 'inaccuracy', 'miss'].includes(m.mistakeType) &&
         Number.isFinite(m.evalSwing) &&
         Number.isFinite(m.moveNumber)
     );

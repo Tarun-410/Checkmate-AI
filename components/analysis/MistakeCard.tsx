@@ -217,6 +217,11 @@ export function MistakeList() {
     [mistakes]
   );
 
+  const missCount = useMemo(
+    () => mistakes.filter((m) => m.mistakeType === 'miss').length,
+    [mistakes]
+  );
+
   const inaccuracyCount = useMemo(
     () => mistakes.filter((m) => m.mistakeType === 'inaccuracy').length,
     [mistakes]
@@ -248,30 +253,34 @@ export function MistakeList() {
   return (
     <div className="space-y-3">
       {/* Summary row */}
-      <div className="grid grid-cols-4 gap-2 p-3 rounded-xl bg-[rgba(8,8,16,0.6)] border border-[rgba(148,163,184,0.08)]">
+      <div className="grid grid-cols-5 gap-1.5 p-3 rounded-xl bg-[rgba(8,8,16,0.6)] border border-[rgba(148,163,184,0.08)]">
         <div className="text-center">
-          <div className="text-lg font-black text-[#ef4444]">{blunderCount}</div>
-          <div className="text-[10px] text-[#475569] uppercase tracking-wide font-medium">Blunders</div>
+          <div className="text-base font-black text-[#ef4444]">{blunderCount}</div>
+          <div className="text-[9px] text-[#475569] uppercase tracking-wide font-medium">Blunders</div>
         </div>
         <div className="text-center">
-          <div className="text-lg font-black text-[#f97316]">{mistakeCount}</div>
-          <div className="text-[10px] text-[#475569] uppercase tracking-wide font-medium">Mistakes</div>
+          <div className="text-base font-black text-[#ff6b4a]">{missCount}</div>
+          <div className="text-[9px] text-[#475569] uppercase tracking-wide font-medium">Misses</div>
         </div>
         <div className="text-center">
-          <div className="text-lg font-black text-[#eab308]">{inaccuracyCount}</div>
-          <div className="text-[10px] text-[#475569] uppercase tracking-wide font-medium">Inaccuracies</div>
+          <div className="text-base font-black text-[#f97316]">{mistakeCount}</div>
+          <div className="text-[9px] text-[#475569] uppercase tracking-wide font-medium">Mistakes</div>
+        </div>
+        <div className="text-center">
+          <div className="text-base font-black text-[#eab308]">{inaccuracyCount}</div>
+          <div className="text-[9px] text-[#475569] uppercase tracking-wide font-medium">Inacc.</div>
         </div>
         {isFriendGame ? (
           <div className="text-center">
-            <div className="text-xs font-black text-[#a855f7] leading-tight mt-0.5">
+            <div className="text-[11px] font-black text-[#a855f7] leading-tight mt-0.5">
               W {analysisResult.whiteAccuracy ?? 0}% · B {analysisResult.blackAccuracy ?? 0}%
             </div>
-            <div className="text-[10px] text-[#475569] uppercase tracking-wide font-medium mt-0.5">Accuracy</div>
+            <div className="text-[9px] text-[#475569] uppercase tracking-wide font-medium mt-0.5">Accuracy</div>
           </div>
         ) : (
           <div className="text-center">
-            <div className="text-lg font-black text-[#a855f7]">{averageAccuracy}%</div>
-            <div className="text-[10px] text-[#475569] uppercase tracking-wide font-medium">Accuracy</div>
+            <div className="text-base font-black text-[#a855f7]">{averageAccuracy}%</div>
+            <div className="text-[9px] text-[#475569] uppercase tracking-wide font-medium">Accuracy</div>
           </div>
         )}
       </div>

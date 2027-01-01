@@ -110,6 +110,7 @@ export function useGameAnalysis() {
         mistakes,
         blunderCount: count('blunder'),
         mistakeCount: count('mistake'),
+        missCount: count('miss'),
         inaccuracyCount: count('inaccuracy'),
         averageAccuracy: calculateAccuracy(moves, ratings),
         whiteAccuracy:

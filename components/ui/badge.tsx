@@ -9,6 +9,7 @@ const badgeVariants = cva(
       variant: {
         default: 'bg-[rgba(124,58,237,0.15)] text-[#a855f7] border-[rgba(124,58,237,0.3)]',
         blunder: 'bg-[rgba(239,68,68,0.15)] text-[#ef4444] border-[rgba(239,68,68,0.3)]',
+        miss: 'bg-[rgba(234,88,50,0.15)] text-[#ff6b4a] border-[rgba(234,88,50,0.3)]',
         mistake: 'bg-[rgba(249,115,22,0.15)] text-[#f97316] border-[rgba(249,115,22,0.3)]',
         inaccuracy: 'bg-[rgba(234,179,8,0.15)] text-[#eab308] border-[rgba(234,179,8,0.3)]',
         good: 'bg-[rgba(34,197,94,0.15)] text-[#22c55e] border-[rgba(34,197,94,0.3)]',

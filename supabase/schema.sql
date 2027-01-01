@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS public.game_mistakes (
   game_id UUID REFERENCES public.analyzed_games(id) ON DELETE CASCADE NOT NULL,
   move_number INTEGER NOT NULL,
   move_san TEXT NOT NULL,       -- e.g. "Nf6"
-  mistake_type TEXT NOT NULL CHECK (mistake_type IN ('blunder', 'mistake', 'inaccuracy')),
+  mistake_type TEXT NOT NULL CHECK (mistake_type IN ('blunder', 'mistake', 'inaccuracy', 'miss')),
   eval_before DECIMAL(7,2),     -- centipawn evaluation before move
   eval_after DECIMAL(7,2),      -- centipawn evaluation after move
   eval_swing DECIMAL(7,2),      -- change in evaluation

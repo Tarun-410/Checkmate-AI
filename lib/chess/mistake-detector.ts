@@ -240,13 +240,14 @@ export function classifyMove(
 }
 
 /**
- * Filter moves to only the significant mistakes (blunders, mistakes, inaccuracies)
+ * Filter moves to only the significant mistakes (blunders, misses, mistakes, inaccuracies)
  * Limit to most impactful ones to avoid overwhelming the user
  */
 export function filterSignificantMistakes(moves: ChessMove[]): ChessMove[] {
   return moves.filter(
     (m) =>
       m.mistakeType === 'blunder' ||
+      m.mistakeType === 'miss' ||
       m.mistakeType === 'mistake' ||
       m.mistakeType === 'inaccuracy'
   );
@@ -368,7 +369,7 @@ export function estimateSideRating(
 /** Moves worth explaining, with the position they were played from. */
 export function extractMistakes(moves: ChessMove[]): Omit<GameMistake, 'aiExplanation'>[] {
   return moves.flatMap((move, ply) =>
-    ['blunder', 'mistake', 'inaccuracy'].includes(move.mistakeType)
+    ['blunder', 'miss', 'mistake', 'inaccuracy'].includes(move.mistakeType)
       ? [
           {
             ply,

@@ -128,6 +128,7 @@ export interface AnalysisResult {
   blunderCount: number;
   inaccuracyCount: number;
   mistakeCount: number;
+  missCount?: number;
   averageAccuracy: number;
   whiteAccuracy?: number;
   blackAccuracy?: number;
@@ -149,6 +150,8 @@ export interface CoachRequest {
   sessionHistory?: CoachingMessage[];
   gameContext?: {
     blunderCount: number;
+    mistakeCount?: number;
+    missCount?: number;
     inaccuracyCount: number;
     averageAccuracy: number;
     gameType?: AnalysisGameType;
